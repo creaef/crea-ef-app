@@ -399,6 +399,8 @@ export default function App() {
         onDeleteSdA={handleDeleteSdA}
         userSession={userSession}
         onLogout={handleLogout}
+        comunidad={sda.comunidad}
+        etapa={sda.etapa}
       />
 
       {/* Stepper Progress Bar */}

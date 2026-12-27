@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Sparkles, FolderDown, Plus, HelpCircle, FileText, CheckCircle2, Info, LogOut, ShieldCheck, CreditCard, KeyRound, Users, Crown, Sun, Moon } from 'lucide-react';
-import { SituacionAprendizaje } from '../types';
+import { SituacionAprendizaje, ComunidadAutonoma, EtapaEducativa } from '../types';
+import { getBanderaComunidad, getNormativaCortaForEtapa } from '../utils/documentHeader';
 import { HowItWorksModal } from './HowItWorksModal';
 import { SavedSdasModal } from './SavedSdasModal';
 import { TesterManagerModal } from './TesterManagerModal';
@@ -16,9 +17,21 @@ interface NavbarProps {
   onDeleteSdA: (id: string) => void;
   userSession?: UserSession | null;
   onLogout?: () => void;
+  comunidad?: ComunidadAutonoma;
+  etapa?: EtapaEducativa;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ currentStep, onNewSdA, savedSdas, onLoadSdA, onDeleteSdA, userSession, onLogout }) => {
+export const Navbar: React.FC<NavbarProps> = ({
+  currentStep,
+  onNewSdA,
+  savedSdas,
+  onLoadSdA,
+  onDeleteSdA,
+  userSession,
+  onLogout,
+  comunidad = 'Andalucía' as ComunidadAutonoma,
+  etapa = 'Primaria' as EtapaEducativa,
+}) => {
   const [showSavedModal, setShowSavedModal] = useState(false);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [showTesterModal, setShowTesterModal] = useState(false);
@@ -67,8 +80,12 @@ export const Navbar: React.FC<NavbarProps> = ({ currentStep, onNewSdA, savedSdas
                     : 'bg-indigo-950/80 text-amber-300 border-amber-400/30'
                 }`}
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 mr-1.5 animate-pulse"></span>
-                LOMLOE Decreto 101/2023
+                <img
+                  src={getBanderaComunidad(comunidad)}
+                  alt={`Bandera de ${comunidad}`}
+                  className="w-3.5 h-2.5 object-cover rounded-[1px] mr-1.5 border border-white/30 shrink-0"
+                />
+                LOMLOE {getNormativaCortaForEtapa(etapa, comunidad)}
               </span>
             </div>
             <p className={`text-[11px] mt-0.5 font-medium leading-snug ${isLight ? 'text-slate-500' : 'text-indigo-200'}`}>

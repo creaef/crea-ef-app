@@ -19,6 +19,8 @@ import { LISTA_UNIFICADA_TEMATICAS } from '../data/proposedThemes';
 import { db } from '../lib/firebase';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { GenerationProgressModal } from './GenerationProgressModal';
+import { ComunidadSelect } from './ComunidadSelect';
+import { getBanderaComunidad, getNormativaCortaForEtapa } from '../utils/documentHeader';
 
 interface Step1Props {
   comunidad: ComunidadAutonoma;
@@ -201,8 +203,15 @@ export const Step1General: React.FC<Step1Props> = ({
           </div>
         </div>
         <div className="flex items-center space-x-2">
-          <span className="text-xs font-bold bg-amber-400/20 text-amber-300 border border-amber-400/30 px-3 py-1 rounded-full">
-            {etapa} • {curso} • {trimestre}
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-amber-400/20 text-amber-300 border border-amber-400/30 px-3 py-1 rounded-full">
+            <img
+              src={getBanderaComunidad(comunidad)}
+              alt={`Bandera de ${comunidad}`}
+              className="w-4 h-3 object-cover rounded-[2px] border border-white/40 shrink-0"
+            />
+            <span>{getNormativaCortaForEtapa(etapa, comunidad)}</span>
+            <span className="opacity-60">•</span>
+            <span>{etapa} • {curso}</span>
           </span>
         </div>
       </div>
@@ -226,45 +235,27 @@ export const Step1General: React.FC<Step1Props> = ({
           </div>
 
           {/* Comunidad, Etapa, Course, Trimestre, Num Sesiones Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* Comunidad Select */}
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+            {/* Comunidad Select (Custom Dropdown con Bandera Oficial y Decreto) */}
+            <div className="sm:col-span-5">
               <label id="label-sda-comunidad" className="block text-[11px] font-bold text-slate-700 mb-1">
-                Comunidad Autónoma
+                Comunidad Autónoma y Normativa
               </label>
-              <select
-                id="select-sda-comunidad"
+              <ComunidadSelect
                 value={comunidad}
-                onChange={(e) => {
-                  const newComunidad = e.target.value as ComunidadAutonoma;
+                etapa={etapa}
+                onChange={(newComunidad) => {
                   setComunidad(newComunidad);
                   if (newComunidad !== 'Andalucía' && (etapa === 'Infantil' || etapa === 'Bachillerato')) {
                     setEtapa('Primaria');
                     setCurso(CURSOS_POR_ETAPA['Primaria'][0]);
                   }
                 }}
-                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-500 text-slate-800 text-xs font-medium bg-slate-50"
-              >
-                <option value="Andalucía">Andalucía</option>
-                <option value="Aragón">Aragón</option>
-                <option value="Asturias">Asturias</option>
-                <option value="Cantabria">Cantabria</option>
-                <option value="Castilla y León">Castilla y León</option>
-                <option value="Castilla-La Mancha">Castilla-La Mancha</option>
-                <option value="Catalunya">Catalunya</option>
-                <option value="Comunidad de Madrid">Comunidad de Madrid</option>
-                <option value="Comunidad Valenciana">Comunidad Valenciana</option>
-                <option value="Extremadura">Extremadura</option>
-                <option value="Galicia">Galicia</option>
-                <option value="La Rioja">La Rioja</option>
-                <option value="Navarra">Navarra</option>
-                <option value="País Vasco">País Vasco</option>
-                <option value="Región de Murcia">Región de Murcia</option>
-              </select>
+              />
             </div>
 
             {/* Etapa Select */}
-            <div>
+            <div className="sm:col-span-3">
               <label id="label-sda-etapa" className="block text-[11px] font-bold text-slate-700 mb-1">
                 Etapa Educativa
               </label>
@@ -277,7 +268,7 @@ export const Step1General: React.FC<Step1Props> = ({
                   const firstCourse = CURSOS_POR_ETAPA[newEtapa][0];
                   setCurso(firstCourse);
                 }}
-                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-500 text-slate-800 text-xs font-medium bg-slate-50"
+                className="w-full h-[46px] px-3 py-1.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-500 text-slate-800 text-xs font-medium bg-slate-50"
               >
                 {comunidad === 'Andalucía' && <option value="Infantil">Infantil</option>}
                 <option value="Primaria">Primaria</option>
@@ -287,7 +278,7 @@ export const Step1General: React.FC<Step1Props> = ({
             </div>
 
             {/* Curso / Level Select */}
-            <div>
+            <div className="sm:col-span-4">
               <label id="label-sda-curso" className="block text-[11px] font-bold text-slate-700 mb-1">
                 Curso / Nivel
               </label>
@@ -295,7 +286,7 @@ export const Step1General: React.FC<Step1Props> = ({
                 id="select-sda-curso"
                 value={curso}
                 onChange={(e) => setCurso(e.target.value as Curso)}
-                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-500 text-slate-800 text-xs font-medium bg-slate-50"
+                className="w-full h-[46px] px-3 py-1.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-500 text-slate-800 text-xs font-medium bg-slate-50"
               >
                 {CURSOS_POR_ETAPA[etapa].map((c) => (
                   <option key={c} value={c}>
@@ -306,7 +297,7 @@ export const Step1General: React.FC<Step1Props> = ({
             </div>
 
             {/* Trimestre */}
-            <div>
+            <div className="sm:col-span-5">
               <label id="label-sda-trimestre" className="block text-[11px] font-bold text-slate-700 mb-1">
                 Trimestre
               </label>
@@ -325,7 +316,7 @@ export const Step1General: React.FC<Step1Props> = ({
             </div>
 
             {/* Num Sesiones */}
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-7">
               <label id="label-sda-num-sesiones" className="block text-[11px] font-bold text-slate-700 mb-1">
                 Nº Sesiones Totales (60 min c/u)
               </label>
