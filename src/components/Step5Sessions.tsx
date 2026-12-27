@@ -44,6 +44,7 @@ import { renderOfficialDocumentHeaderHtml } from '../utils/documentHeader';
 import { getTacticalPitchHtml, detectPitchType } from '../utils/tacticalPitch';
 import { downloadDuaCardsPdf, downloadAcrosportCardsPdf } from '../utils/cardDecksPdf';
 import { downloadSingleSessionSheetPdf, downloadAllSessionsNotebookPdf } from '../utils/sessionSheetPdf';
+import { pickAlternativeGameFromBanco, formatBancoGameToDescription } from '../utils/bancoJuegosMatcher';
 
 interface Step5Props {
   numSesiones: number;
@@ -590,6 +591,50 @@ export const Step5Sessions: React.FC<Step5Props> = ({
     setSesiones(copy);
   };
 
+  const handleSwapGameFromBanco = (sesIndex: number, faseIndex: number) => {
+    const copy = [...sesiones];
+    const targetFase = copy[sesIndex]?.fases?.[faseIndex];
+    if (!targetFase) return;
+
+    const currentName = (targetFase.nombreJuego || '').trim();
+    const allUsedNames = sesiones.flatMap((s) =>
+      (s.fases || []).map((f) => (f.nombreJuego || '').trim()).filter(Boolean)
+    );
+    const excludeNames = Array.from(new Set([...allUsedNames, ...juegosEliminados]));
+
+    const replacement = pickAlternativeGameFromBanco({
+      faseLabel: targetFase.fase,
+      ciclo,
+      etapa,
+      curso,
+      tematica,
+      saberesSeleccionados,
+      excludeNames,
+      targetDifficulty: targetFase.nivelDificultad,
+    });
+
+    if (!replacement) {
+      alert('No se encontraron más juegos disponibles en el Banco Propio Crea-Ef para esta fase sin repetir.');
+      return;
+    }
+
+    if (currentName) {
+      setJuegosEliminados((prev) => Array.from(new Set([...prev, currentName])));
+    }
+
+    copy[sesIndex].fases[faseIndex] = {
+      ...targetFase,
+      nombreJuego: replacement.nombre,
+      descripcion: formatGameDescription(formatBancoGameToDescription(replacement)),
+      materiales: replacement.materiales.length > 0 ? replacement.materiales : ['Sin material'],
+      nivelDificultad: replacement.nivelDificultad,
+      adaptacionDUA: replacement.dua || targetFase.adaptacionDUA,
+      evolucionPedagogica: `Sustituido desde Banco Propio Crea-Ef (Bloque ${replacement.bloqueLOMLOE}, Nivel ${replacement.nivelDificultad}/5).`,
+      ...( { origen: 'banco' } as any ),
+    };
+    setSesiones(copy);
+  };
+
   const handleDownloadSessionsWord = () => {
     if (!sesiones || sesiones.length === 0) return;
 
@@ -885,7 +930,7 @@ export const Step5Sessions: React.FC<Step5Props> = ({
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-emerald-400 font-bold">
-                  <span>• Seleccionado de tu Banco de Juegos (Excel EF):</span>
+                  <span>• Banco Propio Crea-Ef (870 juegos) / Excel EF:</span>
                   <span className="bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
                     {porcentajeBancoJuegos}%
                   </span>
@@ -1314,11 +1359,16 @@ export const Step5Sessions: React.FC<Step5Props> = ({
                                 <span>min</span>
                               </div>
 
-                              {/* Badge de Origen Documental vs IA */}
+                              {/* Badge de Origen Documental vs Banco Propio Crea-Ef vs IA */}
                               {(fase as any).origen === 'documento' ? (
                                 <span className="text-[10px] font-black bg-emerald-100 text-emerald-950 border border-emerald-300 px-2 py-0.5 rounded-full flex items-center space-x-1 shrink-0">
                                   <span>📂</span>
                                   <span>De tu documento</span>
+                                </span>
+                              ) : (fase as any).origen === 'banco' ? (
+                                <span className="text-[10px] font-black bg-sky-100 text-sky-950 border border-sky-300 px-2 py-0.5 rounded-full flex items-center space-x-1 shrink-0">
+                                  <span>🏛️</span>
+                                  <span>Banco Crea-Ef</span>
                                 </span>
                               ) : (
                                 <span className="text-[10px] font-black bg-indigo-50 text-indigo-900 border border-indigo-200 px-2 py-0.5 rounded-full flex items-center space-x-1 shrink-0">
@@ -1385,14 +1435,25 @@ export const Step5Sessions: React.FC<Step5Props> = ({
                               )}
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteFase(activeSessionIndex, fIdx)}
-                              className="text-slate-400 hover:text-red-600 transition p-1 rounded-lg hover:bg-red-50"
-                              title="Eliminar actividad"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <div className="flex items-center space-x-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleSwapGameFromBanco(activeSessionIndex, fIdx)}
+                                className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[10px] font-extrabold transition cursor-pointer"
+                                title="Sustituir este juego al instante por otro del Banco Propio Crea-Ef (sin gastar IA)"
+                              >
+                                <RefreshCw className="w-3 h-3 text-sky-700" />
+                                <span className="hidden sm:inline">Cambiar (Banco)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteFase(activeSessionIndex, fIdx)}
+                                className="text-slate-400 hover:text-red-600 transition p-1 rounded-lg hover:bg-red-50 cursor-pointer"
+                                title="Eliminar actividad"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
 
                           {/* Título Destacado del Juego (Opción 1: Título Grande con Barra Lateral Ámbar) */}

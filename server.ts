@@ -13,6 +13,13 @@ const PDFParseClass: any = (pdfParseModule as any).PDFParse || (pdfParseModule a
 import * as XLSX from 'xlsx';
 import { formatGameDescription } from './src/types';
 import { getNormativaForEtapa } from './src/utils/documentHeader';
+import {
+  selectRelevantBancoGames,
+  formatBancoGamesForPrompt,
+  isGameInBancoList,
+  pickAlternativeGameFromBanco,
+  BANCO_JUEGOS_PROPIO,
+} from './src/utils/bancoJuegosMatcher';
 import { initializeApp } from 'firebase/app';
 import { getFirestore, doc, setDoc, getDoc, deleteDoc, collection, getDocs, query, where } from 'firebase/firestore';
 import firebaseConfig from './firebase-applet-config.json';
@@ -102,7 +109,7 @@ async function callGeminiWithRetry(
     if (paidKey) keysToTry.push(paidKey);
   }
 
-  const obsoleteModels = ['gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-2.0-flash-lite', 'gemini-2.0-flash'];
+  const obsoleteModels = ['gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-2.0-flash-lite', 'gemini-2.0-flash', 'gemini-2.5-flash'];
   const requestedModel = params.model && !obsoleteModels.includes(params.model)
     ? params.model
     : 'gemini-flash-latest';
@@ -110,11 +117,11 @@ async function callGeminiWithRetry(
   const modelsToTry = [
     requestedModel,
     'gemini-flash-latest',
-    'gemini-2.5-flash',
     'gemini-flash-lite-latest',
   ];
   const uniqueModels = Array.from(new Set(modelsToTry));
   let lastError: any = null;
+  const PER_CALL_TIMEOUT_MS = 28000;
 
   // Intentamos las llaves en el orden óptimo (gratuitas primero, pago al final)
   for (let kIndex = 0; kIndex < keysToTry.length; kIndex++) {
@@ -124,12 +131,35 @@ async function callGeminiWithRetry(
     for (const modelCandidate of uniqueModels) {
       let attempt = 0;
       while (attempt <= maxRetries) {
+        let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
         try {
-          const currentParams = { ...params, model: modelCandidate };
-          const response = await client.models.generateContent(currentParams);
-          // Retornamos directo sin bloquear llaves globales
+          const baseConfig = params.config ? { ...params.config } : undefined;
+          // Desactivar tokens de pensamiento oculto solo en gemini-flash-latest para evitar cuelgues en JSON grandes
+          if (baseConfig && modelCandidate === 'gemini-flash-latest' && baseConfig.thinkingConfig) {
+            baseConfig.thinkingConfig = { thinkingBudget: 0 };
+          } else if (baseConfig && modelCandidate !== 'gemini-flash-latest' && baseConfig.thinkingConfig) {
+            delete baseConfig.thinkingConfig;
+          }
+          const currentParams = {
+            ...params,
+            model: modelCandidate,
+            ...(baseConfig ? { config: baseConfig } : {}),
+          };
+          const callStart = Date.now();
+          const response = await Promise.race([
+            client.models.generateContent(currentParams),
+            new Promise<never>((_, reject) => {
+              timeoutHandle = setTimeout(
+                () => reject(new Error(`TIMEOUT_${PER_CALL_TIMEOUT_MS}MS`)),
+                PER_CALL_TIMEOUT_MS
+              );
+            }),
+          ]);
+          if (timeoutHandle) clearTimeout(timeoutHandle);
+          console.log(`[Gemini Key #${kIndex + 1} - ${modelCandidate}] OK en ${((Date.now() - callStart) / 1000).toFixed(1)}s`);
           return response;
         } catch (err: any) {
+          if (timeoutHandle) clearTimeout(timeoutHandle);
           lastError = err;
           const errStr = String(err?.message || err || '');
           const statusCode = err?.status || err?.statusCode || err?.code;
@@ -1092,35 +1122,54 @@ app.post('/api/ai/generate-sessions', async (req, res) => {
       tematica,
       modeloEstructura,
       criteriosSeleccionados,
+      saberesSeleccionados = [],
       driveDocumentationText,
       etapa,
     } = req.body;
 
     const ai = getGenAIClient();
 
+    // Selección ultrarrápida y sin coste de tokens del Banco Propio Crea-Ef (870 juegos)
+    const bancoSelection = selectRelevantBancoGames({
+      ciclo,
+      etapa,
+      curso,
+      tematica,
+      saberesSeleccionados: Array.isArray(saberesSeleccionados) ? saberesSeleccionados : [],
+      numSesiones: Number(numSesiones) || 6,
+    });
+    const bancoPromptBlock = formatBancoGamesForPrompt(bancoSelection);
+
     let documentationInstruction = '';
     if (driveDocumentationText && driveDocumentationText.trim().length > 0) {
       documentationInstruction = `
-INSTRUCCIÓN CRÍTICA Y PRIORITARIA (BÚSQUEDA Y EXTRACCIÓN EN DOCUMENTOS ADJUNTOS DE DRIVE, PDF, WORD Y BANCOS EXCEL):
-El docente ha proporcionado documentación oficial o un Banco de Juegos (en carpetas de Google Drive, documentos Word, PDF, archivos locales o hojas Excel):
+JERARQUÍA OBLIGATORIA DE 3 FUENTES (ORDEN DE PRIORIDAD):
+1º) PRIORIDAD MÁXIMA — DOCUMENTACIÓN PROPIA DEL DOCENTE (Drive, PDF, Word, Excel adjuntos abajo):
 ---
 ${driveDocumentationText.slice(0, 45000)}
 ---
+2º) PRIORIDAD 2 — BANCO PROPIO CREA-EF (juegos reales ya filtrados por ciclo, bloques LOMLOE y dificultad N1-N5):
+${bancoPromptBlock}
+3º) PRIORIDAD 3 — IA GEMINI: solo crea juegos nuevos si no hay suficientes candidatos válidos o para cubrir un objetivo muy específico.
 
-REGLAS OBLIGATORIAS DE LECTURA, BÚSQUEDA Y CUMPLIMENTACIÓN:
-1. BÚSQUEDA Y SELECCIÓN INTELIGENTE (FILTRADO POR EDAD): Examina minuciosamente todo el texto adjunto arriba. Si el docente ha adjuntado un Banco de Juegos o documentos con fichas de juegos, busca y SELECCIONA ÚNICAMENTE aquellos juegos que mejor se adapten a la temática ("${tematica}"), a la edad y al ciclo (${curso} - ${ciclo}), descartando los que no encajen.
-2. REGLA DE JUEGO ÚNICO E INDIVIDUAL (PROHIBIDO UNIR DOS JUEGOS EN UNO): Cada fase/actividad contiene EXACTAMENTE UN SOLO JUEGO individual. Si en los documentos hay 15 o 20 juegos, NO intentes meterlos todos. Selecciona sólo los necesarios. ESTÁ TERMINANTEMENTE PROHIBIDO unir dos juegos con la conjunción "y" (ej. Prohibido "Juego A y Juego B").
-3. JUEGOS SELECCIONADOS MANUALMENTE O DESDE BANCO: Si hay juegos explícitamente nombrados o importados desde el Banco de Juegos en el texto, INCORPÓRALOS con su nombre exacto y utiliza el texto explicativo de su descripción real que aparece tras el nombre del juego en el documento.
-4. DESGLOSE CONCISO EN 5 APARTADOS OBLIGATORIOS: Para cada juego extraído del documento/banco, sintetiza su explicación en 5 apartados breves, directos y operativos (entre 70 y 110 palabras por juego, eliminando textos tediosos o redundantes):
-   - Terreno de juego: Dónde se juega con medida aproximada (ej. Media pista polideportiva, 20x15m delimitada con conos).
-   - Roles: Roles activos del alumnado (ej. 4 cazadores con peto y fugitivos). Obviar la posición del docente y las rotaciones DUA.
-   - Desarrollo del juego: Explicación concisa y directa de cómo se juega (dinámica motriz principal única).
-   - Normas: Normas claras y directas en viñetas (faltas, puntuación y objetivo motor).
-   - Variaciones: 1 o 2 variantes rápidas para aumentar/disminuir dificultad o dinamizar.
-5. SI EL TEXTO DEL DOCUMENTO ES SINTÉTICO O BREVE: Completa y redacta pedagógicamente la mecánica de juego de forma transparente para que quede 100% explicada para el docente en clase.
-6. REGISTRO DE FUENTES: En la lista "fuentesUtilizadas", incluye los nombres exactos de los archivos Word, PDF, carpetas de Drive o Excel de donde extrajiste la información (indicados en '--- ARCHIVO / FUENTE: ... ---' o '--- ARCHIVO LOCAL ADJUNTO: ... ---').`;
+REGLAS OBLIGATORIAS:
+- Examina primero los documentos del docente y etiqueta esos juegos con "origen": "documento".
+- Completa el resto de la progresión priorizando juegos del BANCO PROPIO CREA-EF (mantenlos con su nombre exacto y etiqueta "origen": "banco").
+- Si un juego del banco tiene una descripción breve, DESARRÓLLALA pedagógicamente en los 5 apartados operativos (Terreno de juego, Roles, Desarrollo del juego, Normas, Variaciones) adaptada a ${curso}.
+- Si aportas un juego totalmente nuevo creado por ti, etiquétalo con "origen": "ia".
+- Cada fase contiene EXACTAMENTE UN SOLO JUEGO individual (prohibido fusionar dos juegos con "y" o "/").
+- En "fuentesUtilizadas", incluye los nombres exactos de los archivos aportados por el docente y "Banco Propio Crea-Ef" si usaste juegos del banco.`;
     } else {
-      documentationInstruction = `Genera actividades y juegos individuales originales, altamente pedagógicos e innovadores para Educación Física, acordes a la temática "${tematica}" y nivel ${curso} (${ciclo}). Cada juego debe ser ÚNICO por actividad e incluir su desarrollo conciso estructurado con los 5 apartados obligatorios (Terreno de juego, Roles, Desarrollo del juego, Normas, Variaciones).`;
+      documentationInstruction = `
+JERARQUÍA OBLIGATORIA DE FUENTES (SIN DOCUMENTOS EXTERNOS DEL DOCENTE):
+1º) PRIORIDAD PRINCIPAL — BANCO PROPIO CREA-EF (juegos reales ya filtrados para ${curso} / ${ciclo} y ordenados por dificultad N1-N5):
+${bancoPromptBlock}
+2º) PRIORIDAD SECUNDARIA — IA GEMINI: usa prioritariamente juegos del Banco Propio Crea-Ef (respetando su nombre exacto y marcando "origen": "banco") y solo inventa juegos nuevos ("origen": "ia") si necesitas cubrir un objetivo muy concreto de la temática "${tematica}" que no esté en la lista.
+
+REGLAS DE USO DEL BANCO:
+- Selecciona los juegos del banco que mejor encajen en progresión de dificultad (N1 en Calentamiento/Vuelta a la calma; N1→N5 en Parte Principal y a lo largo de las sesiones).
+- Como muchos juegos del banco son semillas concisas, DESARRÓLLALOS con total rigor operativo en los 5 apartados obligatorios (Terreno de juego, Roles, Desarrollo del juego, Normas, Variaciones) entre 60 y 90 palabras.
+- Prohibido repetir un juego entre sesiones o unir dos juegos en uno.`;
     }
 
     const prompt = `Diseña una secuencia didáctica completa de EXACTAMENTE ${numSesiones} SESIONES de Educación Física (60 minutos cada una).
@@ -1370,18 +1419,212 @@ Devuelve una respuesta JSON estricta con este formato:
   ]
 }`;
 
-    const response = await callGeminiWithRetry(req, ai, {
-      model: 'gemini-flash-latest',
-      contents: prompt,
-      config: {
-        systemInstruction: getSystemInstructionEF(etapa, req.body.comunidad),
-        temperature: 0.65,
-        responseMimeType: 'application/json',
-      },
+    // Evaluar afinidad real entre la documentación subida por el docente y la temática elegida
+    const docTrimmed = (driveDocumentationText || '').trim();
+    const hasUserDocs = docTrimmed.length > 20;
+    const themeTokens = Array.from(
+      new Set(
+        `${tematica || ''}`
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter(
+            (w) =>
+              w.length >= 4 &&
+              !['para', 'como', 'sobre', 'entre', 'juegos', 'juego', 'educacion', 'fisica', 'primaria', 'ciclo', 'actividad', 'actividades', 'sesiones'].includes(w)
+          )
+      )
+    );
+    const docNormForMatch = docTrimmed
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const matchedThemeTokens = themeTokens.filter((tok) => docNormForMatch.includes(tok));
+    const docRelevanceRatio = themeTokens.length > 0 ? matchedThemeTokens.length / themeTokens.length : (hasUserDocs ? 0.5 : 0);
+    const isDocHighlyRelevant = hasUserDocs && (docRelevanceRatio >= 0.4 || matchedThemeTokens.length >= 2);
+
+    const totalSesionesNum = Math.max(1, Number(numSesiones) || 6);
+    const tStartAll = Date.now();
+    console.log(
+      `[generate-sessions] Solicitando ${totalSesionesNum} sesiones en lotes paralelos (${curso} - ${ciclo}) | candidatos banco: ${bancoSelection.totalSelected} | docs usuario: ${hasUserDocs ? `${docTrimmed.length}c (afinidad: ${Math.round(docRelevanceRatio * 100)}%${isDocHighlyRelevant ? ' ALTA' : ''})` : 'no'}`
+    );
+
+    // Dividir en lotes de 2 sesiones en paralelo con subconjuntos disjuntos del Banco Propio
+    // -> Cero repeticiones, progresión longitudinal real y ~5x más rápido que 1 sola llamada gigante.
+    const BATCH_SIZE = 2;
+    const batches: { start: number; end: number; idx: number }[] = [];
+    for (let s = 1; s <= totalSesionesNum; s += BATCH_SIZE) {
+      batches.push({ start: s, end: Math.min(totalSesionesNum, s + BATCH_SIZE - 1), idx: batches.length });
+    }
+
+    const totalBatches = batches.length;
+    const warmPool = bancoSelection.calentamientos;
+    const mainPool = bancoSelection.principales;
+    const coolPool = bancoSelection.vueltasCalma;
+
+    const batchPrompts = batches.map(({ start, end, idx }) => {
+      const count = end - start + 1;
+      const wSlice = warmPool.slice(idx * BATCH_SIZE, (idx + 1) * BATCH_SIZE);
+      const mPerBatch = Math.ceil(mainPool.length / totalBatches);
+      const mSlice = mainPool.slice(idx * mPerBatch, (idx + 1) * mPerBatch);
+      const cSlice = coolPool.slice(idx * BATCH_SIZE, (idx + 1) * BATCH_SIZE);
+
+      const sliceText = [
+        'CALENTAMIENTO (elegir 1 distinto por sesión):',
+        ...(wSlice.length > 0 ? wSlice : warmPool.slice(0, 3)).map((g) => `- [N${g.nivelDificultad}|B${g.bloqueLOMLOE}] ${g.nombre}: ${g.descripcion.slice(0, 140)}`),
+        'PARTE PRINCIPAL (ordenados de menor a mayor dificultad; usar 4 distintos por sesión):',
+        ...(mSlice.length > 0 ? mSlice : mainPool.slice(0, 8)).map((g) => `- [N${g.nivelDificultad}|B${g.bloqueLOMLOE}] ${g.nombre}: ${g.descripcion.slice(0, 140)}`),
+        'VUELTA A LA CALMA (elegir 1 distinto por sesión):',
+        ...(cSlice.length > 0 ? cSlice : coolPool.slice(0, 3)).map((g) => `- [N${g.nivelDificultad}|B${g.bloqueLOMLOE}] ${g.nombre}: ${g.descripcion.slice(0, 140)}`),
+      ].join('\n');
+
+      // Particionar la documentación por líneas sin solapamiento para que distintos lotes NO repitan los mismos juegos
+      let docSlice = '';
+      if (hasUserDocs) {
+        const docLines = docTrimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        let excerpt = '';
+        if (docTrimmed.length <= 1600 && docLines.length <= 12) {
+          // Documento corto: asignarlo prioritariamente al Lote 1 (S1-S2); lotes posteriores completan con el Banco Propio
+          excerpt = idx === 0 ? docTrimmed : '';
+        } else {
+          const linesPerBatch = Math.ceil(docLines.length / Math.max(1, totalBatches));
+          excerpt = docLines
+            .slice(idx * linesPerBatch, (idx + 1) * linesPerBatch)
+            .join('\n')
+            .slice(0, 20000);
+        }
+
+        if (excerpt.trim().length > 0) {
+          if (isDocHighlyRelevant) {
+            docSlice = `PRIORIDAD 1 ABSOLUTA — DOCUMENTACIÓN DEL DOCENTE (ALTA AFINIDAD CON "${tematica}" — coinciden: ${matchedThemeTokens.join(', ') || 'temática directa'}):
+Usa PRIMERO los juegos, retos y dinámicas reales de este tramo asignado de la documentación del docente ("origen": "documento"). Respeta sus nombres exactos y adáptalos al curso ${curso}.
+---
+${excerpt}
+---
+`;
+          } else {
+            docSlice = `PRIORIDAD 1 SI ENCAJA — DOCUMENTACIÓN DEL DOCENTE (afinidad parcial con "${tematica}"):
+Aprovecha primero los juegos de este tramo que SÍ encajen con "${tematica}" y ${curso} ("origen": "documento"), descartando los que no correspondan a la temática o edad.
+---
+${excerpt}
+---
+`;
+          }
+        }
+      }
+
+      const sourcePriorityRule = isDocHighlyRelevant
+        ? `- JERARQUÍA ESTRICTA: La documentación del docente tiene ALTA AFINIDAD con "${tematica}". Llena PRIMERO las fases con juegos de esa documentación ("origen": "documento"). Utiliza el Banco Propio Crea-Ef ("origen": "banco") ÚNICAMENTE para COMPLEMENTAR huecos libres o SUSTITUIR juegos que falten, se repitan o no encajen con ${curso}. Usa "origen": "ia" solo en último recurso.`
+        : hasUserDocs
+          ? `- JERARQUÍA ESTRICTA: Si algún juego de la documentación del docente encaja bien con "${tematica}" y ${curso}, úsalo primero ("origen": "documento"). Completa el resto prioritariamente con el Banco Propio Crea-Ef ("origen": "banco"), manteniendo su nombre exacto. Usa "origen": "ia" solo si falta algún hueco.`
+          : `- Usa prioritariamente los juegos del Banco Propio Crea-Ef manteniendo su nombre exacto y "origen": "banco" (si inventas uno nuevo: "ia").`;
+
+      const bancoHeader = isDocHighlyRelevant
+        ? 'BANCO PROPIO CREA-EF (PRIORIDAD 2 — COMPLEMENTO O SUSTITUCIÓN si faltan juegos en la documentación del docente o se repiten):'
+        : `BANCO PROPIO CREA-EF (PRIORIDAD ${hasUserDocs ? '2' : 'PRINCIPAL'} — asignado exclusivamente a este bloque para CERO repeticiones):`;
+
+      const stageGuide = Array.from({ length: count }, (_, k) => {
+        const sNum = start + k;
+        if (sNum === 1) return `- Sesión 1: Diagnóstico inicial, acuerdos y retos cooperativos base (dificultad media 1-2/5).`;
+        if (sNum === totalSesionesNum) return `- Sesión ${sNum}: Desafío final, torneo inclusivo/gymkana y coevaluación (dificultad media 4-5/5).`;
+        const targetN = Math.min(4, 2 + Math.floor(((sNum - 1) / Math.max(1, totalSesionesNum - 1)) * 3));
+        return `- Sesión ${sNum} de ${totalSesionesNum}: Progresión técnico-táctica modelo "${modeloEstructura || 'Competencial'}" (dificultad media ${targetN}/5, mayor exigencia que S${sNum - 1}).`;
+      }).join('\n');
+
+      const digitalRule =
+        ((typeof ciclo === 'string' && /tercer|3º|secundaria|eso/i.test(ciclo)) ||
+          (typeof curso === 'string' && /5º|6º|eso|secundaria/i.test(curso)))
+          ? 'Puedes usar recursos digitales puntuales solo si aportan valor motor.'
+          : `PROHIBIDO incluir tabletas, móviles, QR o pantallas para ${curso}. 100% práctica motriz analógica.`;
+
+      return `Diseña EXACTAMENTE ${count} SESIÓN(ES) de Educación Física (60 min c/u): desde numeroSesion ${start} hasta numeroSesion ${end} de un total de ${totalSesionesNum}.
+Curso: ${curso} (${ciclo}) | Temática: ${tematica} | Modelo: ${modeloEstructura}
+Criterios: ${JSON.stringify(criteriosSeleccionados || [])} | Saberes: ${JSON.stringify(saberesSeleccionados || [])}
+
+${docSlice}
+${bancoHeader}
+${sliceText}
+
+PROGRESIÓN LONGITUDINAL OBLIGATORIA:
+${stageGuide}
+
+REGLAS ESTRICTAS:
+- Cada sesión tiene EXACTAMENTE 6 fases de 10 min:
+  1) "Calentamiento / Activación Dinámica" (N1)
+  2) "Parte Principal / Reto Motriz 1" (más sencillo)
+  3) "Parte Principal / Reto Motriz 2" (primera variable de complejidad)
+  4) "Parte Principal / Reto Motriz 3" (decisión/oposición/cooperación táctica)
+  5) "Parte Principal / Reto Motriz 4" (situación global real / transferencia)
+  6) "Vuelta a la Calma / Reflexión y Hábitos" (N1)
+${sourcePriorityRule}
+- Prohibido unir dos juegos con "y" o "/". Cada fase es un único juego individual.
+- En cada juego incluye: "nivelDificultad" (1-5), "evolucionPedagogica" (1 frase breve explicando qué evoluciona respecto al juego/sesión anterior) y "descripcion" concisa (55-80 palabras) con los 5 apartados:
+  Terreno de juego:\n...\n\nRoles:\n...\n\nDesarrollo del juego:\n...\n\nNormas:\n- ...\n- ...\n\nVariaciones:\n- ...
+- NO incluyas el campo "esquemaTactico" (la app lo genera automáticamente para ir más rápido).
+- Integra la temática "${tematica}" de forma natural, priorizando siempre el objetivo motor real.
+- ${digitalRule}
+
+Devuelve JSON estricto:
+{
+  "fuentesUtilizadas": ${isDocHighlyRelevant ? '["Documentación del docente", "Banco Propio Crea-Ef"]' : '["Banco Propio Crea-Ef"]'},
+  "sesiones": [
+    {
+      "numeroSesion": ${start},
+      "titulo": "...",
+      "objetivoSesion": "...",
+      "materialesTotales": ["..."],
+      "fases": [
+        {
+          "fase": "Calentamiento / Activación Dinámica",
+          "duracionMin": 10,
+          "nombreJuego": "...",
+          "origen": "${isDocHighlyRelevant ? 'documento' : 'banco'}",
+          "nivelDificultad": 1,
+          "evolucionPedagogica": "...",
+          "descripcion": "Terreno de juego:\\n...\\n\\nRoles:\\n...\\n\\nDesarrollo del juego:\\n...\\n\\nNormas:\\n- ...\\n\\nVariaciones:\\n- ...",
+          "materiales": ["..."]
+        }
+      ]
+    }
+  ]
+}`;
     });
 
-    const parsed = safeParseAIJson<any>(response.text, {});
-    let sesionesRes: any[] = Array.isArray(parsed) ? parsed : (parsed.sesiones || []);
+    const batchResults = await Promise.all(
+      batchPrompts.map(async (bp, bIdx) => {
+        const resBatch = await callGeminiWithRetry(req, ai, {
+          model: 'gemini-flash-latest',
+          contents: bp,
+          config: {
+            systemInstruction: getSystemInstructionEF(etapa, req.body.comunidad),
+            temperature: 0.6,
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingBudget: 0 },
+          },
+        });
+        const p = safeParseAIJson<any>(resBatch.text, {});
+        const sArr = Array.isArray(p) ? p : (p.sesiones || []);
+        console.log(`[generate-sessions] Lote ${bIdx + 1}/${totalBatches} listo (${sArr.length} sesiones)`);
+        return {
+          sesiones: sArr,
+          fuentes: Array.isArray(p.fuentesUtilizadas) ? p.fuentesUtilizadas : [],
+        };
+      })
+    );
+
+    const parsed = {
+      fuentesUtilizadas: Array.from(new Set(batchResults.flatMap((b) => b.fuentes))),
+      porcentajeDrive: 0,
+      porcentajeBancoJuegos: 0,
+      porcentajeIA: 0,
+    };
+    let sesionesRes: any[] = batchResults
+      .flatMap((b) => b.sesiones)
+      .sort((a: any, b: any) => (Number(a.numeroSesion) || 0) - (Number(b.numeroSesion) || 0));
+
+    console.log(`[generate-sessions] TOTAL ${sesionesRes.length}/${totalSesionesNum} sesiones en ${((Date.now() - tStartAll) / 1000).toFixed(1)}s`);
 
     // Ensure array length matches numSesiones requested adhering to pedagogical progression
     if (sesionesRes.length < numSesiones) {
@@ -1656,12 +1899,30 @@ Devuelve una respuesta JSON estricta con este formato:
         const norm = normalizeKey(gameName);
 
         // Check if already used in a previous session (transversal blacklist) or earlier in this session
-        if (transversalBlacklist.has(norm) && norm.length > 3) {
-          gameName = `${gameName} (Variante S${sIdx + 1}.${idx + 1})`;
-          f.nombreJuego = gameName;
-        } else if (seenNamesInSession.has(norm)) {
-          gameName = `${gameName} (Variante ${idx + 1})`;
-          f.nombreJuego = gameName;
+        // Si hay duplicado, sustituirlo automáticamente por un juego real distinto del Banco Propio Crea-Ef
+        if ((transversalBlacklist.has(norm) && norm.length > 3) || seenNamesInSession.has(norm)) {
+          const replacement = pickAlternativeGameFromBanco({
+            faseLabel: f.fase || '',
+            ciclo,
+            etapa,
+            curso,
+            tematica,
+            saberesSeleccionados: Array.isArray(saberesSeleccionados) ? saberesSeleccionados : [],
+            excludeNames: Array.from(transversalBlacklist),
+            targetDifficulty: typeof f.nivelDificultad === 'number' ? f.nivelDificultad : undefined,
+          });
+          if (replacement) {
+            gameName = replacement.nombre;
+            f.nombreJuego = replacement.nombre;
+            f.origen = 'banco';
+            f.nivelDificultad = replacement.nivelDificultad;
+            f.materiales = replacement.materiales.length > 0 ? replacement.materiales : ['Sin material'];
+            f.descripcion = `Terreno de juego:\n${replacement.lugar || 'Pista polideportiva delimitada con conos.'}\n\nRoles:\n${replacement.organizacion || 'Grupos o parejas activas.'}\n\nDesarrollo del juego:\n${replacement.descripcion}\n\nNormas:\n${replacement.reglas || '- Respetar normas de seguridad y juego limpio.'}\n\nVariaciones:\n${replacement.variantes || '- Ajustar el espacio o el reto cooperativo.'}`;
+            f.evolucionPedagogica = `Sustituido automáticamente desde Banco Propio Crea-Ef para evitar repeticiones (Nivel ${replacement.nivelDificultad}/5).`;
+          } else {
+            gameName = `${gameName} (Variante S${sIdx + 1}.${idx + 1})`;
+            f.nombreJuego = gameName;
+          }
         }
 
         seenNamesInSession.add(normalizeKey(gameName));
@@ -1692,7 +1953,7 @@ Devuelve una respuesta JSON estricta con este formato:
     );
     const hasDriveDocs = hasAnyDocs && !hasBancoJuegos;
 
-    // Detect actual origins from generated games and documentation text
+    // Detect actual origins from generated games (Docs Usuario vs Banco Propio Crea-Ef vs IA Gemini)
     let docGamesCount = 0;
     let bancoGamesCount = 0;
     let totalGamesCount = 0;
@@ -1703,14 +1964,20 @@ Devuelve una respuesta JSON estricta con este formato:
         ses.fases.forEach((f: any) => {
           totalGamesCount++;
           const nameLower = String(f.nombreJuego || '').toLowerCase().trim();
-          const matchesDoc = hasAnyDocs && nameLower.length > 3 && docTextLower.includes(nameLower);
+          const matchesUserDoc = hasAnyDocs && nameLower.length > 3 && docTextLower.includes(nameLower);
+          const matchesOwnBanco = isGameInBancoList(String(f.nombreJuego || ''), bancoSelection.allCandidateNamesNormalized);
 
-          if (f.origen === 'banco' || (hasBancoJuegos && (f.origen === 'documento' || matchesDoc))) {
-            bancoGamesCount++;
-            f.origen = 'banco';
-          } else if (f.origen === 'documento' || matchesDoc) {
+          if (matchesUserDoc) {
             docGamesCount++;
             f.origen = 'documento';
+          } else if (f.origen === 'documento' && hasAnyDocs) {
+            docGamesCount++;
+            f.origen = 'documento';
+          } else if (f.origen === 'banco' || matchesOwnBanco) {
+            bancoGamesCount++;
+            f.origen = 'banco';
+          } else {
+            f.origen = 'ia';
           }
         });
       }
@@ -1718,38 +1985,23 @@ Devuelve una respuesta JSON estricta con este formato:
 
     let pDrive = 0;
     let pBanco = 0;
+    let pIA = 100;
 
-    if (hasAnyDocs) {
-      if (totalGamesCount > 0 && (docGamesCount > 0 || bancoGamesCount > 0)) {
-        pDrive = Math.round((docGamesCount / totalGamesCount) * 100);
-        pBanco = Math.round((bancoGamesCount / totalGamesCount) * 100);
-      }
-      
-      // Si la IA no etiquetó origen individualmente pero el usuario aportó documentos
-      if (pDrive === 0 && pBanco === 0) {
-        if (hasBancoJuegos) {
-          pBanco = typeof parsed.porcentajeBancoJuegos === 'number' && parsed.porcentajeBancoJuegos > 0 ? parsed.porcentajeBancoJuegos : 40;
-          pDrive = typeof parsed.porcentajeDrive === 'number' && parsed.porcentajeDrive > 0 ? parsed.porcentajeDrive : 35;
-        } else {
-          pDrive = typeof parsed.porcentajeDrive === 'number' && parsed.porcentajeDrive > 0 ? parsed.porcentajeDrive : 60;
-        }
-      }
+    if (totalGamesCount > 0) {
+      pDrive = Math.round((docGamesCount / totalGamesCount) * 100);
+      pBanco = Math.round((bancoGamesCount / totalGamesCount) * 100);
+      pIA = Math.max(0, 100 - pDrive - pBanco);
     }
 
-    // Normalizar si la suma supera el 85% para dejar margen a la IA (al menos 15%)
-    if (pDrive + pBanco > 85) {
-      const ratio = 85 / (pDrive + pBanco);
-      pDrive = Math.round(pDrive * ratio);
-      pBanco = Math.round(pBanco * ratio);
-    }
-    let pIA = Math.max(10, 100 - pDrive - pBanco);
-
-    let cleanFuentes: string[] = Array.isArray(parsed.fuentesUtilizadas) ? parsed.fuentesUtilizadas : [];
-    if (!hasBancoJuegos) {
-      cleanFuentes = cleanFuentes.filter((f: string) => !/banco.*juego|\.xlsx|\.xls|excel/i.test(f));
-    }
+    let cleanFuentes: string[] = Array.isArray(parsed.fuentesUtilizadas) ? [...parsed.fuentesUtilizadas] : [];
     if (!hasAnyDocs) {
       cleanFuentes = cleanFuentes.filter((f: string) => !/drive|carpeta|ud_|documento|archivo/i.test(f));
+    }
+    if (bancoGamesCount > 0 && !cleanFuentes.some((f) => /banco propio crea-ef/i.test(f))) {
+      cleanFuentes.unshift(`Banco Propio Crea-Ef (${BANCO_JUEGOS_PROPIO.length} juegos)`);
+    }
+    if (bancoGamesCount === 0) {
+      cleanFuentes = cleanFuentes.filter((f: string) => !/banco propio crea-ef/i.test(f));
     }
 
     res.json({
@@ -1852,6 +2104,18 @@ app.post('/api/ai/enrich-full-session', async (req, res) => {
 
     const ai = getGenAIClient();
 
+    const currentNames = (sesion.fases || []).map((f: any) => String(f.nombreJuego || '')).filter(Boolean);
+    const bancoEnrichSelection = selectRelevantBancoGames({
+      ciclo,
+      etapa,
+      curso,
+      tematica,
+      saberesSeleccionados: Array.isArray(saberesSeleccionados) ? saberesSeleccionados : [],
+      blacklist: [...(juegosEliminados || []), ...(juegosExistentes || []), ...currentNames],
+      numSesiones: 2,
+    });
+    const bancoEnrichBlock = formatBancoGamesForPrompt(bancoEnrichSelection);
+
     let documentationNotice = '';
     if (driveDocumentationText && driveDocumentationText.trim().length > 0) {
       documentationNotice = `
@@ -1859,7 +2123,16 @@ DOCUMENTACIÓN ADJUNTA DEL DOCENTE (PDF, WORD, EXCEL O DRIVE):
 ---
 ${driveDocumentationText.slice(0, 25000)}
 ---
-Si en la documentación hay bancos de juegos acordes al curso y temática que no hayan sido eliminados ni repetidos, puedes extraer de ahí los juegos de reemplazo.`;
+Si en la documentación hay bancos de juegos acordes al curso y temática que no hayan sido eliminados ni repetidos, extrae de ahí primero ("origen": "documento").
+
+BANCO PROPIO CREA-EF (PRIORIDAD 2 — candidatos ya filtrados y libres de repetidos/eliminados):
+${bancoEnrichBlock}
+Usa estos juegos para completar huecos ("origen": "banco") desarrollando sus 5 apartados operativos.`;
+    } else {
+      documentationNotice = `
+BANCO PROPIO CREA-EF (PRIORIDAD PRINCIPAL — candidatos ya filtrados y libres de repetidos/eliminados):
+${bancoEnrichBlock}
+Prioriza estos juegos reales para completar las fases faltantes ("origen": "banco"), desarrollando cada ficha en los 5 apartados operativos. Usa "origen": "ia" solo si necesitas inventar un juego totalmente nuevo.`;
     }
 
     const prompt = `Actúa como Catedrático de Educación Física y Diseñador Curricular LOMLOE de máximo nivel.
@@ -1953,6 +2226,7 @@ Devuelve un JSON estricto con la estructura de la sesión completa de 6 fases:
         systemInstruction: getSystemInstructionEF(etapa, comunidad),
         temperature: 0.65,
         responseMimeType: 'application/json',
+        thinkingConfig: { thinkingBudget: 0 },
       },
     });
 
