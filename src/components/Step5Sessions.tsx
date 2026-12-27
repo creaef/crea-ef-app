@@ -1327,6 +1327,23 @@ export const Step5Sessions: React.FC<Step5Props> = ({
                                 </span>
                               )}
 
+                              {/* Badge de Nivel de Dificultad (Progresión Motriz 1-5) */}
+                              {typeof fase.nivelDificultad === 'number' && fase.nivelDificultad >= 1 && (
+                                <span
+                                  className={`text-[10px] font-black px-2 py-0.5 rounded-full border flex items-center space-x-1 shrink-0 ${
+                                    fase.nivelDificultad <= 2
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                      : fase.nivelDificultad === 3
+                                      ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                      : 'bg-rose-50 text-rose-900 border-rose-300'
+                                  }`}
+                                  title={fase.evolucionPedagogica || `Complejidad motriz/táctica: ${fase.nivelDificultad} sobre 5`}
+                                >
+                                  <span>📈</span>
+                                  <span>Nivel {Math.min(5, Math.max(1, Math.round(fase.nivelDificultad)))}/5</span>
+                                </span>
+                              )}
+
                               {/* Badge si contiene letra de canción */}
                               {/🎵|canci[oó]n|letra/i.test(fase.descripcion || '') && (
                                 <span className="text-[10px] font-black bg-pink-100 text-pink-950 border border-pink-300 px-2 py-0.5 rounded-full flex items-center space-x-1 shrink-0">
@@ -1393,6 +1410,12 @@ export const Step5Sessions: React.FC<Step5Props> = ({
                                 className="w-full font-black text-indigo-950 text-base sm:text-lg px-3 py-1.5 bg-white border border-slate-300 rounded-lg focus:border-indigo-600 focus:ring-1 focus:ring-amber-400 outline-none shadow-2xs uppercase tracking-wide"
                                 placeholder="Nombre del Juego..."
                               />
+                              {fase.evolucionPedagogica && (
+                                <p className="mt-1.5 text-[11px] font-semibold text-indigo-900 bg-indigo-50/90 border border-indigo-200/80 rounded-lg px-2.5 py-1 flex items-center gap-1.5">
+                                  <span className="shrink-0">↗️</span>
+                                  <span><strong>Progresión:</strong> {fase.evolucionPedagogica}</span>
+                                </p>
+                              )}
                             </div>
 
                             <div className="space-y-1">

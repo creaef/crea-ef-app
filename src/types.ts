@@ -63,6 +63,8 @@ export interface ActividadEnSesion {
   adaptacionDUA?: string;
   esquemaGrafico?: string; // Descripción o configuración del esquema visual de organización espacial
   esquemaTactico?: EsquemaTactico; // Coordenadas y elementos tácticos en pista (Propuesta B)
+  nivelDificultad?: number; // 1 (básica) a 5 (máxima complejidad táctica/motriz)
+  evolucionPedagogica?: string; // Breve explicación de qué variable evoluciona respecto al juego/sesión anterior
 }
 
 export interface TacticalPitchElement {

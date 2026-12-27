@@ -248,7 +248,7 @@ export default function App() {
 
   const handleSaveSdA = async () => {
     const isTrialUser = userSession?.type === 'trial' || (userSession as any)?.isTrial;
-    const maxAllowedSdas = isTrialUser ? 3 : 8;
+    const maxAllowedSdas = isTrialUser ? 3 : 12;
 
     // Asegurar ID único si la SdA no tiene uno definido
     const sdaId = sda.id && sda.id.trim() !== '' ? sda.id : `sda_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

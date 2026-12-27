@@ -65,8 +65,9 @@ export const PLANS: PlanConfig[] = [
     taxNote: 'Impuestos incluidos',
     features: [
       'Creación de SdA ilimitadas durante un mes',
-      '8 SdA guardadas en tu usuario',
+      '12 SdA guardadas en tu usuario',
       'Descarga en PDF y Documento de texto editable',
+      'Exportación CSV/Excel compatible con iDoceo y Additio',
     ],
     footerNote: 'Se renueva cada mes a no ser que lo canceles antes del pago.',
     stripeUrl: STRIPE_LINKS.mensual,
@@ -84,8 +85,9 @@ export const PLANS: PlanConfig[] = [
     badgeColor: 'bg-blue-600 text-white shadow-lg shadow-blue-500/30',
     features: [
       'Creación de SdA ilimitadas durante un año',
-      '8 SdA guardadas en tu usuario',
+      '12 SdA guardadas en tu usuario',
       'Descarga en PDF y Documento de texto editable',
+      'Exportación CSV/Excel compatible con iDoceo y Additio',
     ],
     footerNote: 'Se renueva cada año a no ser que lo canceles antes del pago.',
     stripeUrl: STRIPE_LINKS.anual,
@@ -99,15 +101,16 @@ export const PLANS: PlanConfig[] = [
     taxNote: 'Impuestos incluidos',
     pill1: '4,92 € al mes',
     pill2: 'Ahorras 97 € al año',
-    badge: 'PLAZAS DE FUNDADOR AGOTADAS',
-    badgeColor: 'bg-red-500/20 text-red-400 border border-red-500/40 font-black',
+    badge: '17 / 30 PLAZAS OCUPADAS',
+    badgeColor: 'bg-amber-400/20 text-amber-300 border border-amber-400/50 font-black',
     features: [
       'Creación de SdA ilimitadas durante un año',
-      '8 SdA guardadas en tu usuario',
+      '12 SdA guardadas en tu usuario',
       'Descarga en PDF y Documento de texto editable',
+      'Exportación CSV/Excel compatible con iDoceo y Additio',
       'Precio Fundador para siempre',
     ],
-    footerNote: 'Suscripción cerrada por haber alcanzado el límite de 30 plazas.',
+    footerNote: 'Quedan 13 plazas de fundador disponibles antes de cerrar el límite de 30.',
     stripeUrl: STRIPE_LINKS.fundador,
   },
 ];
@@ -139,10 +142,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onStartSession }) => {
   const [isRegister, setIsRegister] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<PlanType>('anual');
   const [founderStats, setFounderStats] = useState({
-    totalFundadores: 30,
+    totalFundadores: 17,
     maxFundadores: 30,
-    plazasRestantes: 0,
-    agotado: true,
+    plazasRestantes: 13,
+    agotado: false,
   });
   const [userNombre, setUserNombre] = useState('');
   const [userApellidos, setUserApellidos] = useState('');
@@ -805,6 +808,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onStartSession }) => {
                                 <span className="w-1.5 h-1.5 rounded-full bg-red-500"></span>
                                 Plazas de Fundador Agotadas (30/30)
                               </span>
+                            ) : isFounder ? (
+                              <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border bg-amber-400/20 text-amber-300 border-amber-400/50">
+                                {founderStats.totalFundadores} / {founderStats.maxFundadores} plazas ocupadas
+                              </span>
                             ) : plan.badge ? (
                               <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border ${plan.badgeColor || 'bg-blue-600 text-white border-blue-400'}`}>
                                 {plan.badge}
@@ -989,7 +996,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onStartSession }) => {
 
                             {/* Nota de Renovación al pie */}
                             <p className="text-[11px] text-slate-400 text-center leading-tight">
-                              {plan.footerNote}
+                              {isFounder && !isAgotado
+                                ? `Quedan ${founderStats.plazasRestantes} plazas de fundador disponibles (${founderStats.totalFundadores}/${founderStats.maxFundadores} ocupadas).`
+                                : plan.footerNote}
                             </p>
                           </div>
                         </div>

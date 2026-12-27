@@ -11,11 +11,13 @@ import {
   RefreshCw,
   Layers,
   FileCheck2,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { InstrumentoEvaluacion, ElementoRubrica, SesionTrabajo, EtapaEducativa } from '../types';
 import { TODOS_LOS_CRITERIOS } from '../utils/curriculumHelpers';
 import { renderOfficialDocumentHeaderHtml } from '../utils/documentHeader';
 import { GenerationProgressModal, GenerationType } from './GenerationProgressModal';
+import { downloadRubricCsv, downloadGradebookXlsx } from '../utils/gradebookExport';
 
 interface Step8Props {
   evaluacionInicial: string;
@@ -1126,18 +1128,60 @@ export const Step8Evaluation: React.FC<Step8Props> = ({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={handleDownloadEvaluationWord}
-            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-extrabold text-xs transition shadow-2xs border border-indigo-200"
+            id="btn-export-csv-idoceo-top"
+            onClick={() => {
+              const ok = downloadRubricCsv({
+                tematica,
+                curso,
+                rubrica,
+                instrumentos: instrumentosEvaluacion,
+                criteriosSeleccionados,
+              });
+              if (!ok) {
+                alert('Primero selecciona al menos un criterio o genera la rúbrica con IA.');
+              }
+            }}
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-xs transition shadow-2xs border border-teal-400/50 cursor-pointer"
+            title="Exportar rúbrica en CSV (UTF-8) compatible con Additio e iDoceo"
           >
-            <span>📄 Descargar Rúbrica en Word (.doc)</span>
+            <FileSpreadsheet className="w-3.5 h-3.5 text-teal-100" />
+            <span>CSV (iDoceo/Additio)</span>
+          </button>
+          <button
+            type="button"
+            id="btn-export-xlsx-idoceo-top"
+            onClick={() => {
+              const ok = downloadGradebookXlsx({
+                tematica,
+                curso,
+                rubrica,
+                instrumentos: instrumentosEvaluacion,
+                criteriosSeleccionados,
+              });
+              if (!ok) {
+                alert('Primero selecciona al menos un criterio o genera la rúbrica con IA.');
+              }
+            }}
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs transition shadow-2xs border border-emerald-400/50 cursor-pointer"
+            title="Exportar libro Excel (.xlsx) con rúbrica, cuaderno de clase e instrumentos"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-100" />
+            <span>Excel (.xlsx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadEvaluationWord}
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-extrabold text-xs transition shadow-2xs border border-indigo-200 cursor-pointer"
+          >
+            <span>📄 Word (.doc)</span>
           </button>
           <button
             type="button"
             onClick={handleDownloadEvaluationPDF}
-            className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs transition shadow-md border border-amber-300"
+            className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs transition shadow-md border border-amber-300 cursor-pointer"
           >
             <Sparkles className="w-4 h-4 text-slate-950" />
-            <span>📕 Descargar Rúbrica en PDF</span>
+            <span>📕 PDF</span>
           </button>
         </div>
       </div>
@@ -1340,21 +1384,57 @@ export const Step8Evaluation: React.FC<Step8Props> = ({
               </p>
             </div>
 
-            <div className="flex items-center space-x-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                id="btn-export-csv-idoceo-rubric"
+                onClick={() =>
+                  downloadRubricCsv({
+                    tematica,
+                    curso,
+                    rubrica,
+                    instrumentos: instrumentosEvaluacion,
+                    criteriosSeleccionados,
+                  })
+                }
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-xs transition border border-teal-700/40 shadow-2xs cursor-pointer"
+                title="Descargar rúbrica en CSV compatible con iDoceo y Additio"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-teal-100" />
+                <span>CSV (iDoceo/Additio)</span>
+              </button>
+              <button
+                type="button"
+                id="btn-export-xlsx-idoceo-rubric"
+                onClick={() =>
+                  downloadGradebookXlsx({
+                    tematica,
+                    curso,
+                    rubrica,
+                    instrumentos: instrumentosEvaluacion,
+                    criteriosSeleccionados,
+                  })
+                }
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs transition border border-emerald-700/40 shadow-2xs cursor-pointer"
+                title="Descargar Excel (.xlsx) con rúbrica, cuaderno de clase e instrumentos"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-100" />
+                <span>Excel (.xlsx)</span>
+              </button>
               <button
                 type="button"
                 onClick={handleDownloadEvaluationWord}
-                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-950 font-extrabold text-xs transition border border-indigo-200 shadow-2xs"
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-950 font-extrabold text-xs transition border border-indigo-200 shadow-2xs cursor-pointer"
               >
-                <span>📄 Descargar Rúbrica (.doc)</span>
+                <span>📄 Word (.doc)</span>
               </button>
               <button
                 type="button"
                 onClick={handleDownloadEvaluationPDF}
-                className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition shadow-sm border border-amber-300"
+                className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition shadow-sm border border-amber-300 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-slate-950" />
-                <span>📕 Descargar Rúbrica (PDF)</span>
+                <span>📕 PDF</span>
               </button>
             </div>
           </div>

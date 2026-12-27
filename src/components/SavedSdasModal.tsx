@@ -51,7 +51,7 @@ export const SavedSdasModal: React.FC<SavedSdasModalProps> = ({
                 Situaciones de Aprendizaje Guardadas
               </h3>
               <p className="text-xs text-slate-500 font-medium">
-                Historial de programación en tu perfil ({savedSdas.length}/8 guardadas)
+                Historial de programación en tu perfil ({savedSdas.length}/12 guardadas)
               </p>
             </div>
           </div>
@@ -66,9 +66,9 @@ export const SavedSdasModal: React.FC<SavedSdasModalProps> = ({
           </button>
         </div>
 
-        {savedSdas.length >= 8 && (
+        {savedSdas.length >= 12 && (
           <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl flex items-center justify-between shrink-0 font-medium">
-            <span>⚠️ Has alcanzado el límite de 8 SdAs guardadas en tu perfil. Elimina alguna para poder guardar nuevas.</span>
+            <span>⚠️ Has alcanzado el límite de 12 SdAs guardadas en tu perfil. Elimina alguna para poder guardar nuevas.</span>
           </div>
         )}
 
@@ -81,7 +81,7 @@ export const SavedSdasModal: React.FC<SavedSdasModalProps> = ({
               </div>
               <h4 className="font-bold text-slate-800 text-base">Aún no tienes SdAs guardadas</h4>
               <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-                Genera tu Situación de Aprendizaje a lo largo de los 10 pasos y haz clic en el botón <strong className="text-slate-700">"Guardar SdA"</strong> en el paso final para guardarla en tu perfil (máximo 8).
+                Genera tu Situación de Aprendizaje a lo largo de los 10 pasos y haz clic en el botón <strong className="text-slate-700">"Guardar SdA"</strong> en el paso final para guardarla en tu perfil (máximo 12).
               </p>
             </div>
           ) : (

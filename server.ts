@@ -102,16 +102,16 @@ async function callGeminiWithRetry(
     if (paidKey) keysToTry.push(paidKey);
   }
 
-  const obsoleteModels = ['gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-2.0-flash-lite', 'gemini-2.0-flash', 'gemini-2.5-flash'];
+  const obsoleteModels = ['gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-2.0-flash-lite', 'gemini-2.0-flash'];
   const requestedModel = params.model && !obsoleteModels.includes(params.model)
     ? params.model
-    : 'gemini-flash-lite-latest';
+    : 'gemini-flash-latest';
 
   const modelsToTry = [
     requestedModel,
-    'gemini-flash-lite-latest',
-    'gemini-3.5-flash-lite',
     'gemini-flash-latest',
+    'gemini-2.5-flash',
+    'gemini-flash-lite-latest',
   ];
   const uniqueModels = Array.from(new Set(modelsToTry));
   let lastError: any = null;
@@ -371,7 +371,7 @@ app.post('/api/auth/trial/increment', async (req, res) => {
   }
 });
 
-// Contador en vivo de Fundadores (Límite estricto de 30 - Plazas de fundador agotadas)
+// Contador en vivo de Fundadores (Límite estricto de 30 - Base inicial: 17 ocupadas)
 app.get('/api/auth/founder-stats', async (_req, res) => {
   try {
     const usersRef = collection(db, 'users');
@@ -379,7 +379,7 @@ app.get('/api/auth/founder-stats', async (_req, res) => {
     const snapshot = await getDocs(q);
     const fundadoresReales = snapshot.size;
     const maxFundadores = 30;
-    const fundadoresBase = 30; // 30 plazas ocupadas: Plazas de fundador agotadas
+    const fundadoresBase = 17; // 17 plazas ocupadas de 30
     const totalFundadores = Math.min(maxFundadores, fundadoresBase + fundadoresReales);
     const plazasRestantes = Math.max(0, maxFundadores - totalFundadores);
 
@@ -387,16 +387,16 @@ app.get('/api/auth/founder-stats', async (_req, res) => {
       totalFundadores,
       maxFundadores,
       plazasRestantes,
-      agotado: true,
+      agotado: plazasRestantes <= 0,
     });
   } catch (err) {
     console.error('Error consultando estadísticas de fundadores:', err);
-    // En caso de fallo devolvemos valores por defecto con plazas agotadas
+    // En caso de fallo devolvemos 17 de 30 ocupadas (13 disponibles)
     return res.json({
-      totalFundadores: 30,
+      totalFundadores: 17,
       maxFundadores: 30,
-      plazasRestantes: 0,
-      agotado: true,
+      plazasRestantes: 13,
+      agotado: false,
     });
   }
 });
@@ -1135,16 +1135,33 @@ INSTRUCCIÓN MANDATORIA Y CRÍTICA PARA CADA UNA DE LAS SESIONES (DESDE LA SESI�
 Debes generar un array "sesiones" con EXACTAMENTE ${numSesiones} OBJETOS DE SESIÓN (desde numeroSesion 1 hasta numeroSesion ${numSesiones}). NINGUNA SESIÓN PUEDE SER ABREVIADA O RESUMIDA.
 
 CURVA PEDAGÓGICA Y PROGRESIÓN OBLIGATORIA POR FASES (SECUENCIA LONGITUDINAL EF):
-Las ${numSesiones} sesiones deben construir una progresión didáctica curricular ascendente, coherente y motivadora:
-1. SESIÓN 1: EVALUACIÓN INICIAL, ACTIVACIÓN Y RETOS COOPERATIVOS BASE
+Las ${numSesiones} sesiones deben construir una progresión didáctica curricular ascendente, coherente, tangible y motivadora en DOS dimensiones simultáneas:
+
+A) PROGRESIÓN LONGITUDINAL ENTRE SESIONES (SESIÓN 1 → SESIÓN ${numSesiones}):
+1. SESIÓN 1: EVALUACIÓN INICIAL, ACTIVACIÓN Y RETOS COOPERATIVOS BASE (Nivel medio de dificultad: 1-2/5)
    - Foco: Evaluación diagnóstica inicial de habilidades motrices y patrones de movimiento, acuerdos de aula y normas de seguridad en el gimnasio/pista, activación perceptiva y retos cooperativos base para la cohesión grupal.
-2. SESIONES INTERMEDIAS (SESIÓN 2 HASTA SESIÓN ${Math.max(2, numSesiones - 1)}): PROGRESIÓN TÉCNICO/TÁCTICA SEGÚN MODELO ("${modeloEstructura || 'Comprensivo / Cooperativo'}")
-   - Foco: Evolución motriz de lo simple a lo complejo, de baja a alta incertidumbre, aumentando la autonomía y la toma de decisiones.
-   - Si el modelo es "comprensivo / TGfU": situaciones modificadas con dilemas tácticos de invasión, red/muro o bate/campo.
-   - Si el modelo es "cooperativo": desafíos grupales con roles rotativos, interdependencia positiva y resolución colectiva.
-   - Si el modelo es "educación física para la salud" o "aventura": autorregulación del esfuerzo, higiene postural y superación de retos motrices en entornos variados.
-3. ÚLTIMA SESIÓN (SESIÓN ${numSesiones}): DESAFÍO FINAL, TORNEO INCLUSIVO O COEVALUACIÓN PRÁCTICA
-   - Foco: Culminación práctica del producto final de la SdA mediante un gran reto motor colectivo, festival motriz inclusivo, torneo coeducativo de Fair Play o gymkana motriz, cerrando con una asamblea de coevaluación y transferencia a la vida activa.
+2. SESIONES INTERMEDIAS (SESIÓN 2 HASTA SESIÓN ${Math.max(2, numSesiones - 1)}): PROGRESIÓN TÉCNICO/TÁCTICA GRADUAL SEGÚN MODELO ("${modeloEstructura || 'Comprensivo / Cooperativo'}")
+   - Foco: Escalada real y perceptible sesión a sesión (S2→nivel 2, S3→nivel 2-3, S4→nivel 3-4, S5+→nivel 4-5). Cada sesión debe apoyarse en los aprendizajes de la sesión anterior y añadir al menos UNA nueva exigencia real: menor tiempo de decisión, espacio más reducido o zonas nuevas, mayor oposición/incertidumbre, roles tácticos o mayor precisión coordinativa.
+   - Si el modelo es "comprensivo / TGfU": situaciones modificadas con dilemas tácticos progresivos de invasión, red/muro o bate/campo.
+   - Si el modelo es "cooperativo": desafíos grupales con roles rotativos, interdependencia positiva creciente y resolución colectiva más compleja.
+   - Si el modelo es "educación física para la salud" o "aventura": autorregulación del esfuerzo, higiene postural y superación de retos motrices en entornos cada vez más exigentes.
+3. ÚLTIMA SESIÓN (SESIÓN ${numSesiones}): DESAFÍO FINAL, TORNEO INCLUSIVO O COEVALUACIÓN PRÁCTICA (Nivel medio de dificultad: 4-5/5)
+   - Foco: Culminación práctica del producto final de la SdA mediante un gran reto motor colectivo, festival motriz inclusivo, torneo coeducativo de Fair Play o gymkana motriz donde se transfiera todo lo entrenado en las sesiones anteriores, cerrando con una asamblea de coevaluación y transferencia a la vida activa.
+
+B) PROGRESIÓN INTRA-SESIÓN (DENTRO DE CADA SESIÓN, DEL JUEGO 1 AL JUEGO 4):
+- Calentamiento (10 min): nivelDificultad 1 — Activación lúdica y perceptiva de baja exigencia.
+- Parte Principal / Reto Motriz 1 (10 min): nivelDificultad 1-2 — Tarea analítica/global sencilla de familiarización, sin apenas oposición o con gran margen de éxito.
+- Parte Principal / Reto Motriz 2 (10 min): nivelDificultad 2-3 — Introduce primera variable de complejidad (cambio de espacio, regla restrictiva, cooperación en pareja/trío o precisión).
+- Parte Principal / Reto Motriz 3 (10 min): nivelDificultad 3-4 — Introduce toma de decisiones, oposición/incertidumbre activa o cooperación estratégica en grupo mayor.
+- Parte Principal / Reto Motriz 4 (10 min): nivelDificultad 4-5 — Situación global real, mini-partido modificado, desafío cronometrado o transferencia directa que integra lo trabajado en los Retos 1, 2 y 3.
+- Vuelta a la Calma (10 min): nivelDificultad 1 — Regulación fisiológica, respiración y reflexión sobre qué cambió y qué costó más.
+
+CAMPOS OBLIGATORIOS DE PROGRESIÓN EN CADA FASE (OBLIGATORIOS EN EL JSON):
+- "nivelDificultad": entero entre 1 y 5 acorde a la escalera anterior.
+- "evolucionPedagogica": 1 frase muy concreta (8-18 palabras) explicando qué variable motriz o táctica evoluciona respecto al juego anterior y/o respecto a la sesión previa (ej. "Pasa de pases estáticos en pareja a pases en movimiento con 1 defensor activo").
+
+COHERENCIA MOTRIZ (CONTENIDO POR ENCIMA DEL DISFRAZ):
+- Prioriza siempre que el juego sea 100% realista, útil y fiel a los criterios y contenidos curriculares. Integra la temática "${tematica}" de forma natural y orgánica en la ambientación o reglas, SIN forzar mecánicas absurdas ni artificios forzados que resten tiempo de compromiso motor.
 
 REGLA ANTI-REPETICIÓN ESTRICTA Y LISTA NEGRA TRANSVERSAL (100% VARIEDAD MOTRIZ):
 - ¡PROHIBIDO REPETIR JUEGOS O DINÁMICAS ENTRE SESIONES! Un juego utilizado en una sesión queda TERMINANTEMENTE EN LISTA NEGRA para todas las sesiones siguientes.
@@ -1241,6 +1258,8 @@ Devuelve una respuesta JSON estricta con este formato:
           "duracionMin": 10,
           "nombreJuego": "Activación Inicial",
           "origen": "documento",
+          "nivelDificultad": 1,
+          "evolucionPedagogica": "Activa patrones de desplazamiento básicos y movilidad articular antes del bloque principal.",
           "descripcion": "Terreno de juego:\nEspacio delimitado de 15x15m con conos.\n\nRoles:\nParejas colaborativas libres en pista.\n\nDesarrollo del juego:\nDesplazamientos continuos realizando cambios de ritmo y movilidad articular imitando figuras motrices.\n\nNormas:\n- Respetar el espacio personal de los compañeros.\n- Reaccionar rápidamente al cambio de consigna.\n\nVariaciones:\n- Cambiar de pareja a la señal sonora.",
           "materiales": ["Conos"],
           "esquemaTactico": {
@@ -1259,6 +1278,8 @@ Devuelve una respuesta JSON estricta con este formato:
           "duracionMin": 10,
           "nombreJuego": "Juego 1: El Rescate Cooperativo",
           "origen": "documento",
+          "nivelDificultad": 2,
+          "evolucionPedagogica": "Introduce persecución y cooperación básica con roles diferenciados y espacio seguro.",
           "descripcion": "Terreno de juego:\nMedia pista polideportiva (20x15m) con zona segura delimitada con conos.\n\nRoles:\n3 perseguidores con peto rojo y el resto como rescatadores.\n\nDesarrollo del juego:\nLos perseguidores intentan tocar a los compañeros con un balón de espuma. Los tocados quedan congelados con piernas abiertas hasta que otro pasa por debajo para rescatar.\n\nNormas:\n- El toque debe ser suave de cintura para abajo.\n- La zona segura sólo permite permanecer 5 segundos.\n\nVariaciones:\n- Añadir un perseguidor más o rescatar chocando ambas palmas.",
           "materiales": ["Pelotas", "Petos"],
           "esquemaTactico": {
@@ -1278,6 +1299,8 @@ Devuelve una respuesta JSON estricta con este formato:
           "duracionMin": 10,
           "nombreJuego": "Juego 2: Desafío de Pases en Cadena",
           "origen": "ia",
+          "nivelDificultad": 3,
+          "evolucionPedagogica": "Añade manipulación de móvil, cooperación en equipo y limitación de desplazamiento con balón.",
           "descripcion": "Terreno de juego:\nPista completa dividida en 4 zonas de paso.\n\nRoles:\nEquipos de 4 jugadores cooperando para completar 5 pases seguidos sin intercepción.\n\nDesarrollo del juego:\nCada equipo intenta progresar pasándose el balón sin caminar más de 3 pasos.\n\nNormas:\n- Balón recuperado tras pase completado.\n- Prohibido contacto físico.\n\nVariaciones:\n- Limitar el tiempo de retención del móvil a 3 segundos.",
           "materiales": ["Balones", "Petos"],
           "esquemaTactico": {
@@ -1296,6 +1319,8 @@ Devuelve una respuesta JSON estricta con este formato:
           "duracionMin": 10,
           "nombreJuego": "Juego 3: Circuito de Estaciones Tácticas",
           "origen": "ia",
+          "nivelDificultad": 4,
+          "evolucionPedagogica": "Incrementa la toma de decisiones y la coordinación grupal bajo rotación y oposición reducida.",
           "descripcion": "Terreno de juego:\nTres postas delimitadas en el perímetro de la pista.\n\nRoles:\nGrupos rotativos de 5 alumnos por estación.\n\nDesarrollo del juego:\nCada equipo supera el reto motor de su posta sumando aciertos cooperativos antes de rotar en sentido horario.\n\nNormas:\n- Completar la posta de forma coordinada.\n- Respetar los turnos de lanzamiento.\n\nVariaciones:\n- Añadir un obstáculo de salto o zig-zag.",
           "materiales": ["Picas", "Aros", "Conos"],
           "esquemaTactico": {
@@ -1314,6 +1339,8 @@ Devuelve una respuesta JSON estricta con este formato:
           "duracionMin": 10,
           "nombreJuego": "Juego 4: Torneo de Retos Global",
           "origen": "ia",
+          "nivelDificultad": 5,
+          "evolucionPedagogica": "Integra todas las habilidades previas en situación real de juego colectivo con toma de decisiones continua.",
           "descripcion": "Terreno de juego:\nDos campos simultáneos de 15x15m.\n\nRoles:\nEquipos enfrentados en partido modificado sin contacto.\n\nDesarrollo del juego:\nLos equipos aplican las destrezas practicadas en los juegos anteriores en una situación real y dinámica de juego colectivo.\n\nNormas:\n- Tarjeta verde de Fair Play por cada muestra de compañerismo.\n- Todos los miembros del equipo deben intervenir.\n\nVariaciones:\n- Comodín ofensivo rotativo.",
           "materiales": ["Balones", "Petos"],
           "esquemaTactico": {
@@ -1333,6 +1360,8 @@ Devuelve una respuesta JSON estricta con este formato:
           "duracionMin": 10,
           "nombreJuego": "El Escáner Corporal y Puesta en Común",
           "origen": "ia",
+          "nivelDificultad": 1,
+          "evolucionPedagogica": "Reduce activación fisiológica y consolida aprendizajes mediante reflexión compartida.",
           "descripcion": "Terreno de juego:\nZona sombreada o colchonetas en círculo central.\n\nRoles:\nTodos en círculo sentados en postura de relajación.\n\nDesarrollo del juego:\nEjercicios de respiración diafragmática y chequeo de frecuencia cardíaca, cerrando con asamblea de reflexión y hábitos higiénicos.\n\nNormas:\n- Silencio y escucha activa del compañero.\n\nVariaciones:\n- Autoevaluación con el pulgar arriba/abajo.",
           "materiales": ["Colchonetas"]
         }
@@ -1342,11 +1371,11 @@ Devuelve una respuesta JSON estricta con este formato:
 }`;
 
     const response = await callGeminiWithRetry(req, ai, {
-      model: 'gemini-1.5-flash',
+      model: 'gemini-flash-latest',
       contents: prompt,
       config: {
         systemInstruction: getSystemInstructionEF(etapa, req.body.comunidad),
-        temperature: 0.75,
+        temperature: 0.65,
         responseMimeType: 'application/json',
       },
     });
@@ -1873,8 +1902,11 @@ INSTRUCCIONES MANDATORIAS Y VINCULANTES:
 2. GENERAR JUEGOS TOTALMENTE NUEVOS PARA REEMPLAZAR LOS BORRADOS:
    - Si la sesión actual tiene menos de 6 fases (o la Parte Principal tiene menos de 4 juegos), DEBES CREAR JUEGOS NUEVOS Y FRESCOS para rellenar las fases faltantes hasta completar las 6 fases obligatorias (60 minutos en total).
    - Respeta las actividades válidas que el docente mantuvo y depura su redacción si fuese necesario.
-3. ALINEACIÓN CURRICULAR ESTRICTA CON LOS SABERES BÁSICOS Y CRITERIOS:
+3. ALINEACIÓN CURRICULAR ESTRICTA Y PROGRESIÓN DE DIFICULTAD:
    - CADA NUEVO JUEGO que generes DEBE TRABAJAR DIRECTAMENTE los Saberes Básicos seleccionados (${JSON.stringify(saberesSeleccionados)}) y los Criterios de Evaluación (${JSON.stringify(criteriosSeleccionados)}), adaptado al desarrollo psicomotriz de ${curso}.
+   - Respeta el lugar de la Sesión ${numeroSesion} de ${totalSesiones} (S1 diagnóstico/base 1-2, intermedias progresión técnico-táctica 2-4, última sesión desafío global 4-5) y ordena la Parte Principal en dificultad ascendente del Reto Motriz 1 (más sencillo) al Reto Motriz 4 (más complejo/transferencia global).
+   - Incluye en CADA fase: "nivelDificultad" (entero 1-5) y "evolucionPedagogica" (1 frase breve de qué variable evoluciona respecto al juego/sesión anterior).
+   - Integra la temática "${tematica}" de forma natural, priorizando siempre la utilidad motriz real frente a disfraces forzados.
 4. FORMATO DIRECTO Y OPERATIVO ("REGLA DE LOS 15 SEGUNDOS"):
    Cada juego desglosado en:
    - Terreno de juego: Espacio y dimensiones aproximadas (ej. Media pista polideportiva, 20x15m).
@@ -1897,6 +1929,8 @@ Devuelve un JSON estricto con la estructura de la sesión completa de 6 fases:
       "fase": "Calentamiento / Activación Dinámica",
       "duracionMin": 10,
       "nombreJuego": "...",
+      "nivelDificultad": 1,
+      "evolucionPedagogica": "Activa el grupo y prepara la motricidad base antes del reto principal.",
       "descripcion": "Terreno de juego: ...\\n\\nRoles: ...\\n\\nDesarrollo del juego: ...\\n\\nNormas: ...\\n\\nVariaciones: ...",
       "materiales": ["..."],
       "esquemaTactico": {
@@ -1913,11 +1947,11 @@ Devuelve un JSON estricto con la estructura de la sesión completa de 6 fases:
 }`;
 
     const response = await callGeminiWithRetry(req, ai, {
-      model: 'gemini-1.5-flash',
+      model: 'gemini-flash-latest',
       contents: prompt,
       config: {
         systemInstruction: getSystemInstructionEF(etapa, comunidad),
-        temperature: 0.75,
+        temperature: 0.65,
         responseMimeType: 'application/json',
       },
     });
