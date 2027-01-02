@@ -17,7 +17,6 @@ import {
   selectRelevantBancoGames,
   formatBancoGamesForPrompt,
   isGameInBancoList,
-  pickAlternativeGameFromBanco,
   BANCO_JUEGOS_PROPIO,
 } from './src/utils/bancoJuegosMatcher';
 import { initializeApp } from 'firebase/app';
@@ -50,7 +49,7 @@ function getApiKeys(): string[] {
   if (process.env.GEMINI_API_KEY_2) keys.push(process.env.GEMINI_API_KEY_2.trim());
   if (process.env.GEMINI_API_KEY_3) keys.push(process.env.GEMINI_API_KEY_3.trim());
   if (process.env.GEMINI_API_KEY_4) keys.push(process.env.GEMINI_API_KEY_4.trim());
-  
+
   if (keys.length === 0) {
     throw new Error('La clave GEMINI_API_KEY no está configurada en las variables de entorno.');
   }
@@ -68,7 +67,7 @@ function getGenAIClient(keyIndexOrKey?: number | string): GoogleGenAI {
     const keyIndex = keyIndexOrKey;
     selectedKey = keys[keyIndex !== undefined ? keyIndex % keys.length : keyPoolIndex % keys.length];
   }
-  
+
   return new GoogleGenAI({
     apiKey: selectedKey,
     httpOptions: {
@@ -90,7 +89,7 @@ async function callGeminiWithRetry(
 ) {
   const userApiKey = req?.headers?.['x-user-api-key'] as string | undefined;
   const allKeys = userApiKey ? [userApiKey] : getApiKeys();
-  
+
   // Si hay más de 1 llave, asumimos que la última es la de PAGO (fallback absoluto).
   const isMultiKey = !userApiKey && allKeys.length > 1;
   const freeKeys = isMultiKey ? allKeys.slice(0, allKeys.length - 1) : allKeys;
@@ -112,16 +111,16 @@ async function callGeminiWithRetry(
   const obsoleteModels = ['gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-2.0-flash-lite', 'gemini-2.0-flash', 'gemini-2.5-flash'];
   const requestedModel = params.model && !obsoleteModels.includes(params.model)
     ? params.model
-    : 'gemini-flash-latest';
+    : 'gemini-flash-lite-latest';
 
   const modelsToTry = [
     requestedModel,
-    'gemini-flash-latest',
     'gemini-flash-lite-latest',
+    'gemini-flash-latest',
   ];
   const uniqueModels = Array.from(new Set(modelsToTry));
   let lastError: any = null;
-  const PER_CALL_TIMEOUT_MS = 28000;
+  const PER_CALL_TIMEOUT_MS = 30000;
 
   // Intentamos las llaves en el orden óptimo (gratuitas primero, pago al final)
   for (let kIndex = 0; kIndex < keysToTry.length; kIndex++) {
@@ -132,27 +131,31 @@ async function callGeminiWithRetry(
       let attempt = 0;
       while (attempt <= maxRetries) {
         let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+        const abortController = new AbortController();
         try {
-          const baseConfig = params.config ? { ...params.config } : undefined;
-          // Desactivar tokens de pensamiento oculto solo en gemini-flash-latest para evitar cuelgues en JSON grandes
-          if (baseConfig && modelCandidate === 'gemini-flash-latest' && baseConfig.thinkingConfig) {
+          const baseConfig = params.config ? { ...params.config } : {};
+          // Forzar thinkingBudget: 0 siempre en gemini-flash-latest para no facturar tokens de pensamiento oculto
+          if (modelCandidate === 'gemini-flash-latest') {
             baseConfig.thinkingConfig = { thinkingBudget: 0 };
-          } else if (baseConfig && modelCandidate !== 'gemini-flash-latest' && baseConfig.thinkingConfig) {
+          } else if (baseConfig.thinkingConfig) {
             delete baseConfig.thinkingConfig;
           }
+          // Cancelación real al vencer el timeout para evitar doble facturación por peticiones zombi
+          baseConfig.abortSignal = abortController.signal;
+
           const currentParams = {
             ...params,
             model: modelCandidate,
-            ...(baseConfig ? { config: baseConfig } : {}),
+            config: baseConfig,
           };
           const callStart = Date.now();
           const response = await Promise.race([
             client.models.generateContent(currentParams),
             new Promise<never>((_, reject) => {
-              timeoutHandle = setTimeout(
-                () => reject(new Error(`TIMEOUT_${PER_CALL_TIMEOUT_MS}MS`)),
-                PER_CALL_TIMEOUT_MS
-              );
+              timeoutHandle = setTimeout(() => {
+                abortController.abort();
+                reject(new Error(`TIMEOUT_${PER_CALL_TIMEOUT_MS}MS`));
+              }, PER_CALL_TIMEOUT_MS);
             }),
           ]);
           if (timeoutHandle) clearTimeout(timeoutHandle);
@@ -160,6 +163,7 @@ async function callGeminiWithRetry(
           return response;
         } catch (err: any) {
           if (timeoutHandle) clearTimeout(timeoutHandle);
+          abortController.abort();
           lastError = err;
           const errStr = String(err?.message || err || '');
           const statusCode = err?.status || err?.statusCode || err?.code;
@@ -735,7 +739,7 @@ Devuelve una respuesta en formato JSON estricto con el siguiente esquema:
         const validRubric = parsed.map((item: any) => {
           const rawLevels = Array.isArray(item.niveles) ? item.niveles : [];
           const labels = ['Iniciado (1-4)', 'En proceso (5-6)', 'Conseguido (7-8)', 'Excelente (9-10)'];
-          
+
           const critText = (item.criterioTexto || item.criterioCodigo || 'el criterio motriz').replace(/undefined/gi, '').trim();
           const shortCrit = critText.length > 70 ? critText.substring(0, 70) + '...' : critText;
 
@@ -1026,14 +1030,14 @@ app.post('/api/ai/generate-final-challenge', async (req, res) => {
     // Extraer resumen breve de juegos de las sesiones para alimentar la creatividad con mínimo coste de tokens
     const sesionesContexto = resumenSesiones || (Array.isArray(sesiones) && sesiones.length > 0
       ? sesiones.slice(0, 6).map((s: any, idx: number) => {
-          const mainGames = (s.fases || [])
-            .filter((f: any) => f.fase?.includes('Principal') || f.fase?.includes('Práctica'))
-            .map((f: any) => f.nombreJuego)
-            .filter(Boolean)
-            .slice(0, 2)
-            .join(', ');
-          return `S${idx + 1}: ${s.titulo}${mainGames ? ` [${mainGames}]` : ''}`;
-        }).join(' | ')
+        const mainGames = (s.fases || [])
+          .filter((f: any) => f.fase?.includes('Principal') || f.fase?.includes('Práctica'))
+          .map((f: any) => f.nombreJuego)
+          .filter(Boolean)
+          .slice(0, 2)
+          .join(', ');
+        return `S${idx + 1}: ${s.titulo}${mainGames ? ` [${mainGames}]` : ''}`;
+      }).join(' | ')
       : '');
 
     // Prompt optimizado, directo y estructurado
@@ -1263,14 +1267,13 @@ Para cada juego genera un campo "esquemaTactico" ligero con la distribución en 
 }
 Tipos válidos: "alumno", "jugador_azul", "jugador_rojo", "portero", "cono", "balon", "aro", "banco", "colchoneta", "porteria", "flecha". Coordenadas x entre 10 y 90, y entre 28 y 78.
 
-${
-  ((typeof ciclo === 'string' && (ciclo.toLowerCase().includes('tercer') || ciclo.toLowerCase().includes('3º') || ciclo.toLowerCase().includes('secundaria') || ciclo.toLowerCase().includes('eso'))) ||
-   (typeof curso === 'string' && (curso.includes('5º') || curso.includes('6º') || curso.toLowerCase().includes('eso') || curso.toLowerCase().includes('secundaria'))))
-    ? `INTEGRACIÓN DE COMPETENCIA DIGITAL EN 3º CICLO / SECUNDARIA (USO PEDAGÓGICO PUNTUAL):
+${((typeof ciclo === 'string' && (ciclo.toLowerCase().includes('tercer') || ciclo.toLowerCase().includes('3º') || ciclo.toLowerCase().includes('secundaria') || ciclo.toLowerCase().includes('eso'))) ||
+        (typeof curso === 'string' && (curso.includes('5º') || curso.includes('6º') || curso.toLowerCase().includes('eso') || curso.toLowerCase().includes('secundaria'))))
+        ? `INTEGRACIÓN DE COMPETENCIA DIGITAL EN 3º CICLO / SECUNDARIA (USO PEDAGÓGICO PUNTUAL):
 Puedes incorporar de forma puntual y motivadora el uso de herramientas digitales reales (ej. tabletas para autograbación del movimiento o formularios digitales), siempre supeditado al protagonismo motor.`
-    : `PROHIBICIÓN ESTRICTA DE DISPOSITIVOS DIGITALES (INFANTIL Y 1º-4º DE PRIMARIA):
+        : `PROHIBICIÓN ESTRICTA DE DISPOSITIVOS DIGITALES (INFANTIL Y 1º-4º DE PRIMARIA):
 ESTÁ TERMINANTEMENTE PROHIBIDO incluir tabletas, teléfonos móviles, lectores de códigos QR, vídeos o pantallas en las actividades o materiales de estas sesiones. El alumnado de Infantil, 1º Ciclo (1º y 2º) y 2º Ciclo (3º y 4º de Primaria) debe realizar práctica motriz 100% viva, analógica y tangible utilizando exclusivamente materiales convencionales de Educación Física (balones, petos, aros, picas, cuerdas, colchonetas, etc.). NUNCA propongas tabletas ni móviles para este curso (${curso}).`
-}
+      }
 
 ESTRUCTURA OBLIGATORIA DE CADA SESIÓN (60 MINUTOS TOTALES, AL MENOS 4 JUEGOS EN LA PARTE PRINCIPAL):
 La Parte Principal (o Exploración / Estaciones) es el bloque más extenso y nuclear de la sesión (40 minutos) y DEBE CONTENER OBLIGATORIAMENTE AL MENOS 4 JUEGOS INDIVIDUALES Y DIFERENTES (10 minutos por juego):
@@ -1451,9 +1454,9 @@ Devuelve una respuesta JSON estricta con este formato:
       `[generate-sessions] Solicitando ${totalSesionesNum} sesiones en lotes paralelos (${curso} - ${ciclo}) | candidatos banco: ${bancoSelection.totalSelected} | docs usuario: ${hasUserDocs ? `${docTrimmed.length}c (afinidad: ${Math.round(docRelevanceRatio * 100)}%${isDocHighlyRelevant ? ' ALTA' : ''})` : 'no'}`
     );
 
-    // Dividir en lotes de 2 sesiones en paralelo con subconjuntos disjuntos del Banco Propio
-    // -> Cero repeticiones, progresión longitudinal real y ~5x más rápido que 1 sola llamada gigante.
-    const BATCH_SIZE = 2;
+    // Dividir en lotes de 3 sesiones en paralelo con subconjuntos disjuntos del Banco Propio
+    // -> Menor coste en tokens de entrada repetidos, cero repeticiones y máxima velocidad con flash-lite.
+    const BATCH_SIZE = 3;
     const batches: { start: number; end: number; idx: number }[] = [];
     for (let s = 1; s <= totalSesionesNum; s += BATCH_SIZE) {
       batches.push({ start: s, end: Math.min(totalSesionesNum, s + BATCH_SIZE - 1), idx: batches.length });
@@ -1480,38 +1483,28 @@ Devuelve una respuesta JSON estricta con este formato:
         ...(cSlice.length > 0 ? cSlice : coolPool.slice(0, 3)).map((g) => `- [N${g.nivelDificultad}|B${g.bloqueLOMLOE}] ${g.nombre}: ${g.descripcion.slice(0, 140)}`),
       ].join('\n');
 
-      // Particionar la documentación por líneas sin solapamiento para que distintos lotes NO repitan los mismos juegos
+      // Particionar la documentación si es larga para que cada lote aproveche un tramo distinto del documento del docente
       let docSlice = '';
       if (hasUserDocs) {
-        const docLines = docTrimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-        let excerpt = '';
-        if (docTrimmed.length <= 1600 && docLines.length <= 12) {
-          // Documento corto: asignarlo prioritariamente al Lote 1 (S1-S2); lotes posteriores completan con el Banco Propio
-          excerpt = idx === 0 ? docTrimmed : '';
-        } else {
-          const linesPerBatch = Math.ceil(docLines.length / Math.max(1, totalBatches));
-          excerpt = docLines
-            .slice(idx * linesPerBatch, (idx + 1) * linesPerBatch)
-            .join('\n')
-            .slice(0, 20000);
-        }
+        const maxPerBatch = 20000;
+        const chunkLen = Math.min(maxPerBatch, Math.ceil(docTrimmed.length / Math.max(1, totalBatches)) + 3000);
+        const docStart = docTrimmed.length > maxPerBatch ? Math.min(Math.max(0, docTrimmed.length - maxPerBatch), idx * Math.floor(docTrimmed.length / totalBatches)) : 0;
+        const excerpt = docTrimmed.slice(docStart, docStart + chunkLen);
 
-        if (excerpt.trim().length > 0) {
-          if (isDocHighlyRelevant) {
-            docSlice = `PRIORIDAD 1 ABSOLUTA — DOCUMENTACIÓN DEL DOCENTE (ALTA AFINIDAD CON "${tematica}" — coinciden: ${matchedThemeTokens.join(', ') || 'temática directa'}):
-Usa PRIMERO los juegos, retos y dinámicas reales de este tramo asignado de la documentación del docente ("origen": "documento"). Respeta sus nombres exactos y adáptalos al curso ${curso}.
+        if (isDocHighlyRelevant) {
+          docSlice = `PRIORIDAD 1 ABSOLUTA — DOCUMENTACIÓN DEL DOCENTE (ALTA AFINIDAD CON "${tematica}" — coinciden: ${matchedThemeTokens.join(', ') || 'temática directa'}):
+Usa PRIMERO los juegos, retos y dinámicas reales de esta documentación del docente ("origen": "documento"). Respeta sus nombres exactos y adáptalos al curso ${curso}.
 ---
 ${excerpt}
 ---
 `;
-          } else {
-            docSlice = `PRIORIDAD 1 SI ENCAJA — DOCUMENTACIÓN DEL DOCENTE (afinidad parcial con "${tematica}"):
-Aprovecha primero los juegos de este tramo que SÍ encajen con "${tematica}" y ${curso} ("origen": "documento"), descartando los que no correspondan a la temática o edad.
+        } else {
+          docSlice = `PRIORIDAD 1 SI ENCAJA — DOCUMENTACIÓN DEL DOCENTE (afinidad parcial con "${tematica}"):
+Aprovecha primero los juegos de este documento que SÍ encajen con "${tematica}" y ${curso} ("origen": "documento"), descartando los que no correspondan a la temática o edad.
 ---
 ${excerpt}
 ---
 `;
-          }
         }
       }
 
@@ -1595,13 +1588,12 @@ Devuelve JSON estricto:
     const batchResults = await Promise.all(
       batchPrompts.map(async (bp, bIdx) => {
         const resBatch = await callGeminiWithRetry(req, ai, {
-          model: 'gemini-flash-latest',
+          model: 'gemini-flash-lite-latest',
           contents: bp,
           config: {
             systemInstruction: getSystemInstructionEF(etapa, req.body.comunidad),
             temperature: 0.6,
             responseMimeType: 'application/json',
-            thinkingConfig: { thinkingBudget: 0 },
           },
         });
         const p = safeParseAIJson<any>(resBatch.text, {});
@@ -1899,30 +1891,12 @@ Devuelve JSON estricto:
         const norm = normalizeKey(gameName);
 
         // Check if already used in a previous session (transversal blacklist) or earlier in this session
-        // Si hay duplicado, sustituirlo automáticamente por un juego real distinto del Banco Propio Crea-Ef
-        if ((transversalBlacklist.has(norm) && norm.length > 3) || seenNamesInSession.has(norm)) {
-          const replacement = pickAlternativeGameFromBanco({
-            faseLabel: f.fase || '',
-            ciclo,
-            etapa,
-            curso,
-            tematica,
-            saberesSeleccionados: Array.isArray(saberesSeleccionados) ? saberesSeleccionados : [],
-            excludeNames: Array.from(transversalBlacklist),
-            targetDifficulty: typeof f.nivelDificultad === 'number' ? f.nivelDificultad : undefined,
-          });
-          if (replacement) {
-            gameName = replacement.nombre;
-            f.nombreJuego = replacement.nombre;
-            f.origen = 'banco';
-            f.nivelDificultad = replacement.nivelDificultad;
-            f.materiales = replacement.materiales.length > 0 ? replacement.materiales : ['Sin material'];
-            f.descripcion = `Terreno de juego:\n${replacement.lugar || 'Pista polideportiva delimitada con conos.'}\n\nRoles:\n${replacement.organizacion || 'Grupos o parejas activas.'}\n\nDesarrollo del juego:\n${replacement.descripcion}\n\nNormas:\n${replacement.reglas || '- Respetar normas de seguridad y juego limpio.'}\n\nVariaciones:\n${replacement.variantes || '- Ajustar el espacio o el reto cooperativo.'}`;
-            f.evolucionPedagogica = `Sustituido automáticamente desde Banco Propio Crea-Ef para evitar repeticiones (Nivel ${replacement.nivelDificultad}/5).`;
-          } else {
-            gameName = `${gameName} (Variante S${sIdx + 1}.${idx + 1})`;
-            f.nombreJuego = gameName;
-          }
+        if (transversalBlacklist.has(norm) && norm.length > 3) {
+          gameName = `${gameName} (Variante S${sIdx + 1}.${idx + 1})`;
+          f.nombreJuego = gameName;
+        } else if (seenNamesInSession.has(norm)) {
+          gameName = `${gameName} (Variante ${idx + 1})`;
+          f.nombreJuego = gameName;
         }
 
         seenNamesInSession.add(normalizeKey(gameName));
@@ -1945,11 +1919,11 @@ Devuelve JSON estricto:
     const hasBancoJuegos = Boolean(
       driveDocumentationText &&
       (driveDocumentationText.includes('BANCO DE JUEGOS') ||
-       driveDocumentationText.includes('Excel') ||
-       driveDocumentationText.includes('EXCEL') ||
-       driveDocumentationText.includes('.xlsx') ||
-       driveDocumentationText.includes('.csv') ||
-       /banco.*juegos/i.test(driveDocumentationText))
+        driveDocumentationText.includes('Excel') ||
+        driveDocumentationText.includes('EXCEL') ||
+        driveDocumentationText.includes('.xlsx') ||
+        driveDocumentationText.includes('.csv') ||
+        /banco.*juegos/i.test(driveDocumentationText))
     );
     const hasDriveDocs = hasAnyDocs && !hasBancoJuegos;
 
@@ -2220,13 +2194,12 @@ Devuelve un JSON estricto con la estructura de la sesión completa de 6 fases:
 }`;
 
     const response = await callGeminiWithRetry(req, ai, {
-      model: 'gemini-flash-latest',
+      model: 'gemini-flash-lite-latest',
       contents: prompt,
       config: {
         systemInstruction: getSystemInstructionEF(etapa, comunidad),
         temperature: 0.65,
         responseMimeType: 'application/json',
-        thinkingConfig: { thinkingBudget: 0 },
       },
     });
 
