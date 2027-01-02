@@ -81,6 +81,8 @@ function parseCycles(rawCycle, sourceFile) {
 
 function parseTags(rawTheme, sourceFile, rawName, rawDesc) {
   const tags = new Set();
+  const isPopularFile = /popular/i.test(sourceFile);
+  if (isPopularFile) tags.add('Juegos populares');
   if (rawTheme) {
     String(rawTheme)
       .split(/[/,;|]+/)
@@ -117,7 +119,8 @@ function parseTags(rawTheme, sourceFile, rawName, rawDesc) {
  * E: Manifestaciones de la cultura motriz
  * F: Interacción eficiente y sostenible con el entorno
  */
-function inferBloqueLOMLOE(tags, name, desc, phase) {
+function inferBloqueLOMLOE(tags, name, desc, phase, sourceFile = '') {
+  if (/popular/i.test(sourceFile)) return 'E';
   const txt = normalizeKey(`${tags.join(' ')} ${name} ${desc}`);
   if (/naturaleza|orientaci|senderismo|entorno|parque|aire libre|sostenib/.test(txt)) return 'F';
   if (/expresi|danza|ritmo|mimo|teatro|canci|musica|baile|popular|tradicional|chapa|rayuela|comba|alternativ/.test(txt)) return 'E';
@@ -225,12 +228,13 @@ function run() {
       const sinMaterial = file.includes('SIN MATERIAL') || materiales.length === 0;
       const alternativo = file.includes('ALTERNATIVOS');
 
+      const isPopularFile = /popular/i.test(file);
       const candidate = {
         nombre,
         ciclos,
         faseIdeal: phase,
         tags,
-        bloqueLOMLOE: inferBloqueLOMLOE(tags, nombre, rawDesc, phase),
+        bloqueLOMLOE: inferBloqueLOMLOE(tags, nombre, rawDesc, phase, file),
         nivelDificultad: inferDifficulty({ phase, ciclos, sessionHint, desc: rawDesc, name: nombre, tags }),
         sinMaterial,
         alternativo,
@@ -249,10 +253,13 @@ function run() {
         const prev = merged.get(key);
         // Fusionar ciclos, tags y materiales
         prev.ciclos = Array.from(new Set([...prev.ciclos, ...candidate.ciclos]));
-        prev.tags = Array.from(new Set([...prev.tags, ...candidate.tags])).slice(0, 10);
+        prev.tags = isPopularFile
+          ? Array.from(new Set([...candidate.tags, ...prev.tags])).slice(0, 10)
+          : Array.from(new Set([...prev.tags, ...candidate.tags])).slice(0, 10);
         prev.materiales = Array.from(new Set([...prev.materiales, ...candidate.materiales])).slice(0, 8);
         prev.sinMaterial = prev.sinMaterial || candidate.sinMaterial;
         prev.alternativo = prev.alternativo || candidate.alternativo;
+        if (isPopularFile) prev.bloqueLOMLOE = 'E';
 
         // Conservar la descripción más rica
         if (candidate.descripcion.length > prev.descripcion.length) {

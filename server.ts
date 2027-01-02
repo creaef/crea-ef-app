@@ -1133,7 +1133,7 @@ app.post('/api/ai/generate-sessions', async (req, res) => {
 
     const ai = getGenAIClient();
 
-    // Selección ultrarrápida y sin coste de tokens del Banco Propio Crea-Ef (870 juegos)
+    // Selección ultrarrápida y sin coste de tokens del Banco Propio Crea-Ef
     const bancoSelection = selectRelevantBancoGames({
       ciclo,
       etapa,

@@ -44,7 +44,7 @@ import { renderOfficialDocumentHeaderHtml } from '../utils/documentHeader';
 import { getTacticalPitchHtml, detectPitchType } from '../utils/tacticalPitch';
 import { downloadDuaCardsPdf, downloadAcrosportCardsPdf } from '../utils/cardDecksPdf';
 import { downloadSingleSessionSheetPdf, downloadAllSessionsNotebookPdf } from '../utils/sessionSheetPdf';
-import { pickAlternativeGameFromBanco, formatBancoGameToDescription } from '../utils/bancoJuegosMatcher';
+import { pickAlternativeGameFromBanco, formatBancoGameToDescription, BANCO_JUEGOS_PROPIO } from '../utils/bancoJuegosMatcher';
 
 interface Step5Props {
   numSesiones: number;
@@ -930,7 +930,7 @@ export const Step5Sessions: React.FC<Step5Props> = ({
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-emerald-400 font-bold">
-                  <span>• Banco Propio Crea-Ef (870 juegos) / Excel EF:</span>
+                  <span>• Banco Propio Crea-Ef ({BANCO_JUEGOS_PROPIO.length.toLocaleString('es-ES')} juegos) / Excel EF:</span>
                   <span className="bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
                     {porcentajeBancoJuegos}%
                   </span>
