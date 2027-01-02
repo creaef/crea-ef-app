@@ -120,7 +120,7 @@ async function callGeminiWithRetry(
   ];
   const uniqueModels = Array.from(new Set(modelsToTry));
   let lastError: any = null;
-  const PER_CALL_TIMEOUT_MS = 30000;
+  const PER_CALL_TIMEOUT_MS = 45000;
 
   // Intentamos las llaves en el orden óptimo (gratuitas primero, pago al final)
   for (let kIndex = 0; kIndex < keysToTry.length; kIndex++) {
@@ -187,7 +187,10 @@ async function callGeminiWithRetry(
 
           if (isQuotaOrTransient && attempt < maxRetries) {
             attempt++;
-            const delayMs = attempt * 600 + Math.floor(Math.random() * 200);
+            const isHighDemand = statusCode === 503 || errStr.includes('503') || errStr.includes('high demand') || errStr.includes('overloaded');
+            const delayMs = isHighDemand
+              ? attempt * 1500 + Math.floor(Math.random() * 400)
+              : attempt * 600 + Math.floor(Math.random() * 200);
             console.warn(`[Gemini API Key #${kIndex + 1} - ${modelCandidate}] Reintento ${attempt}/${maxRetries} en ${delayMs}ms...`);
             await new Promise((resolve) => setTimeout(resolve, delayMs));
           } else {
@@ -203,6 +206,9 @@ async function callGeminiWithRetry(
     const errStr = String(lastError?.message || lastError);
     if (errStr.includes('API_KEY_SERVICE_BLOCKED') || errStr.includes('PERMISSION_DENIED') || errStr.includes('API_KEY_INVALID')) {
       throw new Error('La clave API proporcionada no es válida o no tiene permisos para usar Gemini. Si acabas de crearla, Google puede tardar 2-3 minutos en activarla. Asegúrate también de que elegiste "Create API key in new project".');
+    }
+    if (errStr.includes('TIMEOUT_')) {
+      throw new Error('Los servidores de Google Gemini están tardando más de lo habitual en responder (pico de demanda temporal). Por favor, espera unos segundos y pulsa Reintentar.');
     }
     if (errStr.includes('503') || errStr.includes('high demand') || errStr.includes('overloaded') || errStr.includes('UNAVAILABLE')) {
       throw new Error('Los servidores de Google Gemini están muy saturados en este momento. Por favor, espera un par de minutos y vuelve a intentarlo.');
@@ -1454,9 +1460,9 @@ Devuelve una respuesta JSON estricta con este formato:
       `[generate-sessions] Solicitando ${totalSesionesNum} sesiones en lotes paralelos (${curso} - ${ciclo}) | candidatos banco: ${bancoSelection.totalSelected} | docs usuario: ${hasUserDocs ? `${docTrimmed.length}c (afinidad: ${Math.round(docRelevanceRatio * 100)}%${isDocHighlyRelevant ? ' ALTA' : ''})` : 'no'}`
     );
 
-    // Dividir en lotes de 3 sesiones en paralelo con subconjuntos disjuntos del Banco Propio
-    // -> Menor coste en tokens de entrada repetidos, cero repeticiones y máxima velocidad con flash-lite.
-    const BATCH_SIZE = 3;
+    // Dividir en lotes de 2 sesiones en paralelo con subconjuntos disjuntos del Banco Propio
+    // -> Respuestas más cortas y rápidas, mucho menos propensas a TIMEOUT ante picos de demanda de Gemini.
+    const BATCH_SIZE = 2;
     const batches: { start: number; end: number; idx: number }[] = [];
     for (let s = 1; s <= totalSesionesNum; s += BATCH_SIZE) {
       batches.push({ start: s, end: Math.min(totalSesionesNum, s + BATCH_SIZE - 1), idx: batches.length });

@@ -1,10 +1,13 @@
 import bancoRaw from '../data/bancoJuegosPropio.json';
 
+export type FaseBanco = 'Calentamiento' | 'Principal' | 'Vuelta a la Calma';
+
 export interface JuegoBancoPropio {
   id: string;
   nombre: string;
   ciclos: string[];
-  faseIdeal: 'Calentamiento' | 'Principal' | 'Vuelta a la Calma';
+  faseIdeal: FaseBanco;
+  fases?: FaseBanco[];
   tags: string[];
   bloqueLOMLOE: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
   nivelDificultad: number;
@@ -31,28 +34,163 @@ function normalize(str: string): string {
     .trim();
 }
 
+const DOMAIN_STEM_RULES: Array<[RegExp, string]> = [
+  [/^cooper/, 'cooper'],
+  [/^colabor/, 'colabor'],
+  [/^tradicion/, 'tradicion'],
+  [/^popular/, 'popular'],
+  [/^piramid/, 'piramid'],
+  [/^acrosp/, 'acrosport'],
+  [/^lanz(?:am|ad|ar|a|o)?/, 'lanz'],
+  [/^(?:recepc|recib)/, 'recepc'],
+  [/^desplaz/, 'desplaz'],
+  [/^expres/, 'expres'],
+  [/^alternativ/, 'alternativ'],
+  [/^atlet/, 'atlet'],
+  [/^equilibr/, 'equilibr'],
+  [/^coordin/, 'coordin'],
+  [/^(?:persec|persig)/, 'persec'],
+  [/^orient/, 'orient'],
+  [/^inclu/, 'inclu'],
+  [/^confi/, 'confi'],
+  [/^respet/, 'respet'],
+  [/^relaj/, 'relaj'],
+  [/^respir/, 'respir'],
+  [/^calent/, 'calent'],
+  [/^gimnas/, 'gimnas'],
+  [/^volter/, 'volter'],
+  [/^golpe/, 'golpe'],
+  [/^conduc/, 'conduc'],
+  [/^precis/, 'precis'],
+  [/^relev/, 'relev'],
+  [/^(?:velocidad|veloz)/, 'veloz'],
+  [/^resist/, 'resist'],
+  [/^flexib/, 'flexib'],
+  [/^movil/, 'movil'],
+  [/^ritm/, 'ritm'],
+  [/^music/, 'music'],
+  [/^danz/, 'danz'],
+  [/^bail/, 'bail'],
+  [/^comunic/, 'comunic'],
+  [/^empat/, 'empat'],
+  [/^solidar/, 'solidar'],
+  [/^salud/, 'salud'],
+  [/^postur/, 'postur'],
+  [/^natural/, 'natural'],
+  [/^salt/, 'salt'],
+  [/^carrer/, 'carrer'],
+  [/^punter/, 'punter'],
+  [/^transport/, 'transport'],
+  [/^paracaid/, 'paracaid'],
+  [/^cuerd/, 'cuerd'],
+  [/^comb/, 'comba'],
+];
+
+function stemEs(word: string): string {
+  if (word.length <= 3) return word;
+  for (const [re, root] of DOMAIN_STEM_RULES) {
+    if (re.test(word)) return root;
+  }
+  let w = word;
+  if (w.length >= 6 && /(?:iones|acion|icion)$/.test(w)) {
+    w = w.replace(/(?:iones|acion|icion)$/, '');
+  } else if (w.length >= 6 && /es$/.test(w) && !/[aeiou]es$/.test(w)) {
+    w = w.slice(0, -2);
+  } else if (w.length >= 5 && w.endsWith('s')) {
+    w = w.slice(0, -1);
+  }
+  if (w.length >= 6 && (w.endsWith('o') || w.endsWith('a'))) {
+    w = w.slice(0, -1);
+  }
+  return w;
+}
+
+function tokenize(normStr: string): string[] {
+  if (!normStr) return [];
+  return normStr.split(' ').filter((w) => w.length >= 2);
+}
+
+interface IndexedJuego {
+  game: JuegoBancoPropio;
+  nombreNorm: string;
+  nombreTokens: Set<string>;
+  nombreStems: Set<string>;
+  tagsTokens: Set<string>;
+  tagsStems: Set<string>;
+  descTokens: Set<string>;
+  descStems: Set<string>;
+  fasesSet: Set<FaseBanco>;
+  qualityBonus: number;
+}
+
+// Pre-indexación única al cargar el módulo (O(1) en búsquedas, <1 ms total)
+const INDEXED_BANCO: IndexedJuego[] = BANCO_JUEGOS_PROPIO.map((game) => {
+  const nombreNorm = normalize(game.nombre);
+  const nombreArr = tokenize(nombreNorm);
+  const tagsArr = tokenize(normalize(game.tags.join(' ')));
+  const descArr = tokenize(normalize(game.descripcion));
+
+  const fasesSet = new Set<FaseBanco>([game.faseIdeal]);
+  if (Array.isArray(game.fases)) {
+    for (const f of game.fases) fasesSet.add(f);
+  }
+
+  let qualityBonus = 0;
+  if (game.descripcion.length >= 90) qualityBonus += 6;
+  if (game.dua) qualityBonus += 4;
+  if (game.reglas) qualityBonus += 4;
+  if (game.variantes) qualityBonus += 4;
+  if (game.alternativo) qualityBonus += 2;
+
+  return {
+    game,
+    nombreNorm,
+    nombreTokens: new Set(nombreArr),
+    nombreStems: new Set(nombreArr.map(stemEs)),
+    tagsTokens: new Set(tagsArr),
+    tagsStems: new Set(tagsArr.map(stemEs)),
+    descTokens: new Set(descArr),
+    descStems: new Set(descArr.map(stemEs)),
+    fasesSet,
+    qualityBonus,
+  };
+});
+
 const STOPWORDS = new Set([
   'de', 'la', 'el', 'los', 'las', 'en', 'con', 'para', 'por', 'del', 'una', 'uno', 'unos', 'unas',
   'que', 'como', 'sobre', 'entre', 'mas', 'sus', 'sin', 'al', 'lo', 'se', 'ef', 'educacion', 'fisica',
   'juegos', 'juego', 'actividad', 'actividades', 'primaria', 'ciclo', 'curso', 'sda', 'sesion',
+  'deporte', 'deportes', 'habilidad', 'habilidades', 'motriz', 'motrices', 'basica', 'basicas',
+  'unidad', 'didactica', 'situacion', 'aprendizaje', 'trabajo',
 ]);
 
-function extractKeywords(text: string): string[] {
-  return Array.from(
+interface KeywordEntry {
+  word: string;
+  stem: string;
+  isShort: boolean;
+}
+
+function extractKeywords(text: string): KeywordEntry[] {
+  const words = Array.from(
     new Set(
       normalize(text)
         .split(' ')
         .filter((w) => w.length >= 3 && !STOPWORDS.has(w))
     )
   );
+  return words.map((word) => ({
+    word,
+    stem: stemEs(word),
+    isShort: word.length <= 4,
+  }));
 }
 
 function mapToCanonicalCycle(ciclo: string = '', etapa: string = '', curso: string = ''): string {
   const combined = normalize(`${ciclo} ${etapa} ${curso}`);
   if (/bachiller/.test(combined)) return 'Bachillerato';
-  if (/eso|secundaria/.test(combined)) return 'ESO';
-  if (/tercer|3o|3er|5o|6o/.test(combined)) return 'Tercer Ciclo';
-  if (/segundo|2o|3o|4o/.test(combined)) return 'Segundo Ciclo';
+  if (/\beso\b|secundaria/.test(combined)) return 'ESO';
+  if (/tercer|3er|\b5o?\s*primaria|\b6o?\s*primaria|\b5o\b|\b6o\b/.test(combined)) return 'Tercer Ciclo';
+  if (/segundo|2o\s*ciclo|\b3o?\s*primaria|\b4o?\s*primaria|\b3o\b|\b4o\b/.test(combined)) return 'Segundo Ciclo';
   return 'Primer Ciclo';
 }
 
@@ -65,47 +203,55 @@ function extractTargetBlocks(saberesSeleccionados: string[] = []): Set<string> {
   return blocks;
 }
 
-function scoreGame(
-  game: JuegoBancoPropio,
+function scoreIndexedGame(
+  item: IndexedJuego,
   targetCycle: string,
   targetBlocks: Set<string>,
-  keywords: string[]
+  keywords: KeywordEntry[]
 ): number {
+  const { game } = item;
   let score = 0;
 
   // Coincidencia de ciclo
   if (game.ciclos.includes(targetCycle)) {
-    score += 30;
+    score += 28;
   } else if (
     (targetCycle === 'Segundo Ciclo' && (game.ciclos.includes('Primer Ciclo') || game.ciclos.includes('Tercer Ciclo'))) ||
     (targetCycle === 'Tercer Ciclo' && game.ciclos.includes('Segundo Ciclo')) ||
     (targetCycle === 'Primer Ciclo' && game.ciclos.includes('Segundo Ciclo')) ||
     (targetCycle === 'ESO' && (game.ciclos.includes('Tercer Ciclo') || game.alternativo))
   ) {
-    score += 12;
+    score += 10;
   }
 
   // Coincidencia de bloque curricular LOMLOE
   if (targetBlocks.size > 0 && targetBlocks.has(game.bloqueLOMLOE)) {
-    score += 22;
+    score += 20;
   }
 
-  // Coincidencia semántica con temática y saberes
+  // Coincidencia temática precisa (palabra exacta > raíz en español; sin falsos positivos en palabras cortas)
   if (keywords.length > 0) {
-    const gameText = normalize(`${game.nombre} ${game.tags.join(' ')} ${game.descripcion}`);
-    const gameTagsNorm = normalize(game.tags.join(' '));
+    let matchedCount = 0;
     for (const kw of keywords) {
-      if (gameTagsNorm.includes(kw)) score += 16;
-      else if (gameText.includes(kw)) score += 8;
+      let kwScore = 0;
+      if (item.nombreTokens.has(kw.word)) kwScore = 24;
+      else if (!kw.isShort && item.nombreStems.has(kw.stem)) kwScore = 18;
+      else if (item.tagsTokens.has(kw.word)) kwScore = 20;
+      else if (!kw.isShort && item.tagsStems.has(kw.stem)) kwScore = 14;
+      else if (item.descTokens.has(kw.word)) kwScore = 10;
+      else if (!kw.isShort && item.descStems.has(kw.stem)) kwScore = 6;
+
+      if (kwScore > 0) {
+        score += kwScore;
+        matchedCount++;
+      }
     }
+    // Bonus extra cuando un juego acierta varias palabras clave de la temática
+    if (matchedCount >= 2) score += (matchedCount - 1) * 8;
   }
 
   // Bonus por riqueza de ficha (tiene reglas, variantes o DUA)
-  if (game.descripcion.length >= 90) score += 6;
-  if (game.dua) score += 4;
-  if (game.reglas) score += 4;
-  if (game.variantes) score += 4;
-  if (game.alternativo) score += 2;
+  score += item.qualityBonus;
 
   return score;
 }
@@ -129,7 +275,7 @@ export interface BancoSelectionResult {
 }
 
 /**
- * Selecciona localmente (0 € coste, <10 ms) el mejor subconjunto de juegos del
+ * Selecciona localmente (0 € coste, <1 ms) el mejor subconjunto de juegos del
  * Banco Propio Crea-Ef ordenado por dificultad ascendente para enviárselo a Gemini.
  */
 export function selectRelevantBancoGames({
@@ -146,11 +292,11 @@ export function selectRelevantBancoGames({
   const keywords = extractKeywords(`${tematica} ${saberesSeleccionados.join(' ')}`);
   const blacklisted = new Set(blacklist.map((b) => normalize(b)).filter(Boolean));
 
-  const scored = BANCO_JUEGOS_PROPIO
-    .filter((g) => !blacklisted.has(normalize(g.nombre)))
-    .map((g) => ({
-      game: g,
-      score: scoreGame(g, targetCycle, targetBlocks, keywords),
+  const scored = INDEXED_BANCO
+    .filter((item) => !blacklisted.has(item.nombreNorm))
+    .map((item) => ({
+      item,
+      score: scoreIndexedGame(item, targetCycle, targetBlocks, keywords),
     }))
     .sort((a, b) => b.score - a.score);
 
@@ -158,34 +304,45 @@ export function selectRelevantBancoGames({
   const mainsNeeded = Math.min(36, Math.max(16, numSesiones * 5));
   const coolsNeeded = Math.min(12, Math.max(6, numSesiones + 2));
 
-  const calentamientos = scored
-    .filter((x) => x.game.faseIdeal === 'Calentamiento')
-    .slice(0, warmupsNeeded)
-    .map((x) => x.game);
+  // Evitar repetir el mismo juego de doble fase en dos bloques distintos
+  const pickedNames = new Set<string>();
 
-  const vueltasCalma = scored
-    .filter((x) => x.game.faseIdeal === 'Vuelta a la Calma')
-    .slice(0, coolsNeeded)
-    .map((x) => x.game);
+  const calentamientos: JuegoBancoPropio[] = [];
+  for (const x of scored) {
+    if (calentamientos.length >= warmupsNeeded) break;
+    if (x.item.fasesSet.has('Calentamiento') && !pickedNames.has(x.item.nombreNorm)) {
+      calentamientos.push(x.item.game);
+      pickedNames.add(x.item.nombreNorm);
+    }
+  }
+
+  const vueltasCalma: JuegoBancoPropio[] = [];
+  for (const x of scored) {
+    if (vueltasCalma.length >= coolsNeeded) break;
+    if (x.item.fasesSet.has('Vuelta a la Calma') && !pickedNames.has(x.item.nombreNorm)) {
+      vueltasCalma.push(x.item.game);
+      pickedNames.add(x.item.nombreNorm);
+    }
+  }
 
   // Principales: tomar mejores candidatos y ordenarlos de menor a mayor dificultad (1 -> 5)
-  const principalesRaw = scored
-    .filter((x) => x.game.faseIdeal === 'Principal')
-    .slice(0, mainsNeeded)
-    .map((x) => x.game);
+  const principalesRaw: JuegoBancoPropio[] = [];
+  for (const x of scored) {
+    if (principalesRaw.length >= mainsNeeded) break;
+    if (x.item.fasesSet.has('Principal') && !pickedNames.has(x.item.nombreNorm)) {
+      principalesRaw.push(x.item.game);
+      pickedNames.add(x.item.nombreNorm);
+    }
+  }
 
   const principales = [...principalesRaw].sort((a, b) => a.nivelDificultad - b.nivelDificultad);
-
-  const allCandidateNamesNormalized = new Set<string>(
-    [...calentamientos, ...principales, ...vueltasCalma].map((g) => normalize(g.nombre))
-  );
 
   return {
     calentamientos,
     principales,
     vueltasCalma,
     totalSelected: calentamientos.length + principales.length + vueltasCalma.length,
-    allCandidateNamesNormalized,
+    allCandidateNamesNormalized: pickedNames,
   };
 }
 
@@ -242,23 +399,23 @@ export function pickAlternativeGameFromBanco(params: {
   const keywords = extractKeywords(`${tematica} ${saberesSeleccionados.join(' ')}`);
   const excluded = new Set(excludeNames.map((n) => normalize(n)).filter(Boolean));
 
-  let targetPhase: 'Calentamiento' | 'Principal' | 'Vuelta a la Calma' = 'Principal';
+  let targetPhase: FaseBanco = 'Principal';
   if (/calentamiento|activaci[oó]n|inicial|animaci[oó]n/i.test(faseLabel)) targetPhase = 'Calentamiento';
   else if (/vuelta|calma|reflexi[oó]n|higiene|final/i.test(faseLabel)) targetPhase = 'Vuelta a la Calma';
 
-  const pool = BANCO_JUEGOS_PROPIO.filter(
-    (g) => g.faseIdeal === targetPhase && !excluded.has(normalize(g.nombre))
+  const pool = INDEXED_BANCO.filter(
+    (item) => item.fasesSet.has(targetPhase) && !excluded.has(item.nombreNorm)
   );
 
   if (pool.length === 0) return null;
 
   const ranked = pool
-    .map((g) => {
-      let s = scoreGame(g, targetCycle, targetBlocks, keywords);
+    .map((item) => {
+      let s = scoreIndexedGame(item, targetCycle, targetBlocks, keywords);
       if (targetDifficulty !== undefined) {
-        s += Math.max(0, 12 - Math.abs(g.nivelDificultad - targetDifficulty) * 4);
+        s += Math.max(0, 12 - Math.abs(item.game.nivelDificultad - targetDifficulty) * 4);
       }
-      return { game: g, score: s };
+      return { game: item.game, score: s };
     })
     .sort((a, b) => b.score - a.score);
 

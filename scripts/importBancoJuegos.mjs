@@ -39,17 +39,32 @@ function parsePhase(rawPhase, sourceFile) {
     sessionHint = parseInt(sMatch[1], 10);
   }
 
-  let phase = 'Principal';
-  if (/calentamiento|activacion|animacion|inicio|inicial|iniciacion/.test(txt) && !/principal/.test(txt)) {
-    phase = 'Calentamiento';
-  } else if (/vuelta a la calma|calma|relajacion|reflexion|final|higiene/.test(txt) && !/principal/.test(txt)) {
-    phase = 'Vuelta a la Calma';
-  } else if (/principal|practica|desarrollo|competicion|reto|estacion/.test(txt)) {
-    phase = 'Principal';
-  } else if (sourceFile.includes('CALENTAMIENTO')) {
-    phase = /calma|relaj/i.test(txt) ? 'Vuelta a la Calma' : 'Calentamiento';
+  const matched = new Set();
+  if (/calentamiento|activacion|animacion|inicio|inicial|iniciacion/.test(txt)) {
+    matched.add('Calentamiento');
   }
-  return { phase, sessionHint };
+  if (/principal|practica|desarrollo|competicion|reto|estacion/.test(txt)) {
+    matched.add('Principal');
+  }
+  if (/vuelta a la calma|calma|relajacion|reflexion|final|higiene/.test(txt)) {
+    matched.add('Vuelta a la Calma');
+  }
+
+  if (matched.size === 0 && sourceFile.includes('CALENTAMIENTO')) {
+    matched.add(/calma|relaj/i.test(txt) ? 'Vuelta a la Calma' : 'Calentamiento');
+  }
+  if (matched.size === 0) {
+    matched.add('Principal');
+  }
+
+  // Fase principal canónica (prioridad: Principal > Calentamiento > Vuelta a la Calma)
+  let phase = 'Principal';
+  if (matched.has('Principal')) phase = 'Principal';
+  else if (matched.has('Calentamiento')) phase = 'Calentamiento';
+  else phase = 'Vuelta a la Calma';
+
+  const fases = Array.from(matched);
+  return { phase, fases, sessionHint };
 }
 
 function parseCycles(rawCycle, sourceFile) {
@@ -82,7 +97,14 @@ function parseCycles(rawCycle, sourceFile) {
 function parseTags(rawTheme, sourceFile, rawName, rawDesc) {
   const tags = new Set();
   const isPopularFile = /popular/i.test(sourceFile);
+  const isCooperativoFile = /cooperativ/i.test(sourceFile);
   if (isPopularFile) tags.add('Juegos populares');
+  if (isCooperativoFile) {
+    tags.add('Juegos cooperativos');
+    tags.add('Cooperación');
+  }
+  const combined = normalizeKey(`${rawTheme} ${rawName} ${rawDesc}`);
+  if (/acrosport|piramide|castellers|con ocho basta/.test(combined)) tags.add('Acrosport');
   if (rawTheme) {
     String(rawTheme)
       .split(/[/,;|]+/)
@@ -90,22 +112,21 @@ function parseTags(rawTheme, sourceFile, rawName, rawDesc) {
       .filter((s) => s.length >= 3 && s.length <= 45)
       .forEach((t) => tags.add(t));
   }
-  const combined = normalizeKey(`${rawTheme} ${rawName} ${rawDesc}`);
   if (sourceFile.includes('SIN MATERIAL')) tags.add('Sin material');
   if (sourceFile.includes('ALTERNATIVOS')) tags.add('Deportes alternativos');
-  if (/relevo/.test(combined)) tags.add('Relevos');
-  if (/atletismo|carrera|salto|valla|velocidad|resistencia/.test(combined)) tags.add('Atletismo');
-  if (/cooperat|equipo|grupo/.test(combined)) tags.add('Cooperación');
-  if (/expresi|danza|ritmo|mimo|teatro|canci|musica|baile/.test(combined)) tags.add('Expresión corporal');
-  if (/equilibrio|postura|higiene|yoga|relax|respiraci|masaje/.test(combined)) tags.add('Salud y postura');
-  if (/acrosport|gimnas|voltereta|piramide/.test(combined)) tags.add('Habilidades gimnásticas');
-  if (/lanzamiento|punteria|precision|diana|recepci/.test(combined)) tags.add('Lanzamientos y recepciones');
-  if (/invasion|porteria|pase|desmarque|balonmano|baloncesto|futbol|datchball|tchoukball|ultimate|kinball|floorball|hockey/.test(combined)) tags.add('Invasión y táctica');
-  if (/red|muro|raqueta|badminton|volei|padel|pickleball|ping|tenis|pala/.test(combined)) tags.add('Red y muro');
-  if (/beisbol|bate|campo|softbol|golpeo/.test(combined)) tags.add('Bate y campo');
-  if (/popular|tradicional|chapa|comba|panuelo|rayuela|cuerda/.test(combined)) tags.add('Juegos populares');
-  if (/orientaci|naturaleza|senderismo|pista/.test(combined)) tags.add('Medio natural');
-  if (/persecuci|pilla|pillado|cazador|escapar/.test(combined)) tags.add('Persecución');
+  if (/\brelevo/.test(combined)) tags.add('Relevos');
+  if (/\batletismo|\bcarrera|\bsalto|\bvalla|\bvelocidad|\bresistencia/.test(combined)) tags.add('Atletismo');
+  if (/\bcooperat|\bequipo|\bgrupo/.test(combined)) tags.add('Cooperación');
+  if (/\bexpresi|\bdanza|\britmo|\bmimo|\bteatro|\bcanci|\bmusica|\bbaile/.test(combined)) tags.add('Expresión corporal');
+  if (/\bequilibrio|\bpostura|\bhigiene|\byoga|\brelax|\brespiraci|\bmasaje/.test(combined)) tags.add('Salud y postura');
+  if (/\bacrosport|\bgimnas|\bvoltereta|\bpiramide/.test(combined)) tags.add('Habilidades gimnásticas');
+  if (/\blanzamiento|\bpunteria|\bprecision|\bdiana|\brecepci/.test(combined)) tags.add('Lanzamientos y recepciones');
+  if (/\binvasion|\bporteria|\bpase|\bdesmarque|\bbalonmano|\bbaloncesto|\bfutbol|\bdatchball|\btchoukball|\bultimate|\bkinball|\bfloorball|\bhockey/.test(combined)) tags.add('Invasión y táctica');
+  if (/\bred\b|\bredes\b|\bmuro\b|\braqueta|\bbadminton|\bvolei|\bpadel|\bpickleball|\bping pong|\btenis|\bpala\b|\bpalas\b|\bfronton/.test(combined) && !/yellow o red/.test(combined)) tags.add('Red y muro');
+  if (/\bbeisbol|\bbate\b|\bbateo|\bsoftbol|\bgolpeo/.test(combined)) tags.add('Bate y campo');
+  if (/\bpopular|\btradicional|\bchapa|\bcomba|\bpanuelo|\brayuela/.test(combined)) tags.add('Juegos populares');
+  if (/\borientaci|\bnaturaleza|\bsenderismo/.test(combined)) tags.add('Medio natural');
+  if (/\bpersecuci|\bpilla|\bpillado|\bcazador|\bescapar/.test(combined)) tags.add('Persecución');
 
   return Array.from(tags).slice(0, 8);
 }
@@ -121,6 +142,7 @@ function parseTags(rawTheme, sourceFile, rawName, rawDesc) {
  */
 function inferBloqueLOMLOE(tags, name, desc, phase, sourceFile = '') {
   if (/popular/i.test(sourceFile)) return 'E';
+  if (/cooperativ/i.test(sourceFile)) return 'D';
   const txt = normalizeKey(`${tags.join(' ')} ${name} ${desc}`);
   if (/naturaleza|orientaci|senderismo|entorno|parque|aire libre|sostenib/.test(txt)) return 'F';
   if (/expresi|danza|ritmo|mimo|teatro|canci|musica|baile|popular|tradicional|chapa|rayuela|comba|alternativ/.test(txt)) return 'E';
@@ -222,17 +244,19 @@ function run() {
       const dua = duaCol ? neutralizeRegionalDecree(r[duaCol]) : '';
       const materiales = matCol ? parseMaterials(r[matCol]) : [];
 
-      const { phase, sessionHint } = parsePhase(rawPhase, file);
+      const { phase, fases, sessionHint } = parsePhase(rawPhase, file);
       const ciclos = parseCycles(rawCycle, file);
       const tags = parseTags(rawTheme, file, nombre, rawDesc);
       const sinMaterial = file.includes('SIN MATERIAL') || materiales.length === 0;
       const alternativo = file.includes('ALTERNATIVOS');
 
       const isPopularFile = /popular/i.test(file);
+      const isCooperativoFile = /cooperativ/i.test(file);
       const candidate = {
         nombre,
         ciclos,
         faseIdeal: phase,
+        fases: fases.length > 1 ? fases : undefined,
         tags,
         bloqueLOMLOE: inferBloqueLOMLOE(tags, nombre, rawDesc, phase, file),
         nivelDificultad: inferDifficulty({ phase, ciclos, sessionHint, desc: rawDesc, name: nombre, tags }),
@@ -251,15 +275,18 @@ function run() {
         merged.set(key, candidate);
       } else {
         const prev = merged.get(key);
-        // Fusionar ciclos, tags y materiales
+        // Fusionar ciclos, fases, tags y materiales
         prev.ciclos = Array.from(new Set([...prev.ciclos, ...candidate.ciclos]));
-        prev.tags = isPopularFile
+        const mergedFases = Array.from(new Set([prev.faseIdeal, ...(prev.fases || []), candidate.faseIdeal, ...(candidate.fases || [])]));
+        if (mergedFases.length > 1) prev.fases = mergedFases;
+        prev.tags = (isPopularFile || isCooperativoFile)
           ? Array.from(new Set([...candidate.tags, ...prev.tags])).slice(0, 10)
           : Array.from(new Set([...prev.tags, ...candidate.tags])).slice(0, 10);
         prev.materiales = Array.from(new Set([...prev.materiales, ...candidate.materiales])).slice(0, 8);
         prev.sinMaterial = prev.sinMaterial || candidate.sinMaterial;
         prev.alternativo = prev.alternativo || candidate.alternativo;
         if (isPopularFile) prev.bloqueLOMLOE = 'E';
+        else if (isCooperativoFile && prev.bloqueLOMLOE !== 'E') prev.bloqueLOMLOE = 'D';
 
         // Conservar la descripción más rica
         if (candidate.descripcion.length > prev.descripcion.length) {
